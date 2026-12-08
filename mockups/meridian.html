@@ -225,7 +225,7 @@ function orrery(now,dt){const cv=document.getElementById("orr"),{c,w,h}=fit(cv);
     c.setLineDash(s==="bug"?[2,5]:[1,6]);c.strokeStyle=rgba(col,.45);c.lineWidth=1/Math.sqrt(tilt);c.beginPath();
     if(s==="bug"){for(let k=0;k<=120;k++){const a=k/120*6.2832,rr=r*(1+.06*Math.sin(a*3+now*.0011));k?c.lineTo(Math.cos(a)*rr,Math.sin(a)*rr):c.moveTo(Math.cos(a)*rr,Math.sin(a)*rr);}}else c.arc(0,0,r,0,6.2832);
     c.stroke();c.setLineDash([]);c.restore();
-    const n=D.filter(d=>d.s===s).length,lx=cx+Math.cos(rot)*r+8,ly=cy+Math.sin(rot)*r*tilt;txt(c,`${s==="progress"?"IN PROGRESS":s.toUpperCase()} · ${n}`,lx,ly-8-ri*13,{s:8.5,sp:1.6,c:col,al:.9});});
+    const n=D.filter(d=>d.s===s).length,lx=Math.min(cx+Math.cos(rot)*r+8,w-118),ly=cy+Math.sin(rot)*r*tilt;txt(c,`${s==="progress"?"IN PROGRESS":s.toUpperCase()} · ${n}`,lx,ly-8-ri*13,{s:8.5,sp:1.6,c:col,al:.9});});
   /* the core: delivered work settles here */
   const core=R*.09;glow(c,C.green,30);dot(c,cx,cy,core*.55,C.green,.9);noglow(c);
   for(let k=0;k<3;k++){const p=((now/2400)+k/3)%1;ring(c,cx,cy,core*(.6+p*1.8),C.green,(1-p)*.5,1);}
