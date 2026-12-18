@@ -1,0 +1,19 @@
+
+  /* ===================== TRANSPORTS: FOLD THE ONES ALREADY IN PRODUCTION ===================== */
+  .trfold-b.on{border-color:var(--pen-3);color:var(--pen-3)}
+  #trFoldSlot{display:contents}
+  .trfold-bar{display:flex;align-items:center;gap:12px;margin:0 0 12px;padding:9px 14px;border:1px dashed var(--line2,var(--line));border-radius:9px;font-size:12.5px;color:var(--muted);cursor:pointer;background:transparent}
+  .trfold-bar:hover{border-color:var(--pen-3);color:var(--ink)}
+  .trfold-bar b{color:var(--ink);font-weight:600}
+  .trfold-bar .mono{font-family:var(--mono);color:var(--ink)}
+  .trfold-bar .go{margin-left:auto;font:600 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--pen-3);white-space:nowrap}
+  .trfold-bar .fdots{display:inline-flex;flex-wrap:wrap;gap:3px;max-width:150px;flex:0 0 auto}
+  .trfold-bar .fdots i{width:6px;height:6px;border-radius:50%;background:var(--pen-3);opacity:.85}
+  .mx tr.mfold td{padding:6px 0 8px}
+  .mx tr.mfold .trfold-bar{margin:0}
+  .mx tr.mtr.ref .nm::after{content:"last to prod";margin-left:8px;font:600 9.5px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--pen-3);border:1px solid var(--pen-3);border-radius:3px;padding:0 4px;vertical-align:1px}
+  .trcard.trref{border-color:color-mix(in srgb,var(--pen-3) 55%,var(--line))}
+  .trref-note{display:flex;align-items:center;gap:7px;margin:6px 0 2px;font:600 10.5px var(--mono);letter-spacing:.05em;color:var(--pen-3)}
+  .trref-note i{width:7px;height:7px;border-radius:50%;background:var(--pen-3)}
+  :root[data-theme="bench"] .trcard.collapsed>.trref-note{display:flex!important;margin-bottom:0}
+  .mx tr.toc.ref .nm::after{content:"last to prod";margin-left:8px;font:600 9.5px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--pen-3);border:1px solid var(--pen-3);border-radius:3px;padding:0 4px;vertical-align:1px}
