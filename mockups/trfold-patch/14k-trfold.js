@@ -1,16 +1,24 @@
 /* ===================== TRANSPORTS: FOLD THE ONES ALREADY IN PRODUCTION =====================
    A demand with many transports scrolls forever, though most of them are long in production.
-   One switch (remembered) folds every transport and ToC that has reached its go-live target
+   One switch (remembered) folds every transport and ToC that has reached production
    behind a single line, in the Transport map and in the cards. The last one to get there stays
    in view as a point of reference. Numbers keep their place in the release order. */
 const trFoldOn=()=>viewPref("trFold","0")==="1";
-/* the day a transport reached the last of its destinations */
-function trDoneDate(t,tr){const T=trTargets(t,tr);let d="";effectiveSyncs(t,tr).forEach(s=>{if(T.includes(s.system)&&s.date&&s.date>d)d=s.date;});return d;}
-/* a ToC is done when everything bundled in it is; an empty one when it reached the go-live target */
-function tocDone(t,c){const mem=t.transports.filter(x=>x.tocId===c.id);if(mem.length)return mem.every(x=>trComplete(t,x));const g=goliveTargetFor(t);return !!g&&c.syncs.some(s=>s.system===g);}
+/* "in production" = it reached the production system of its own landscape (H01 for a transport
+   bound for H0x, H11 for H1x — its destinations' landscapes, else its origin's), or it reached its
+   go-live target. The demand's single go-live target alone is not enough: one demand can carry
+   transports for several landscapes, each with its own production system. */
+const trProdDigit=()=>{const p=(state.settings.tiers||[]).find(x=>x.d==="1");return p?p.d:"1";};
+const trIsProd=sys=>!!sys&&String(sys).slice(-1)===trProdDigit();
+function trLands(tr){const d=(tr.dest||[]).filter(x=>x&&x!==tr.system);return [...new Set((d.length?d:[tr.system]).map(landscapeOf).filter(Boolean))];}
+function trInProd(t,tr){if(trComplete(t,tr))return true;const L=trLands(tr);if(!L.length)return false;const R=reachedSystems(t,tr);return L.every(l=>R.has(l+trProdDigit()));}
+/* the day a transport got to production (or its last destination) */
+function trDoneDate(t,tr){const T=trTargets(t,tr);let d="";effectiveSyncs(t,tr).forEach(s=>{if((T.includes(s.system)||trIsProd(s.system))&&s.date&&s.date>d)d=s.date;});return d;}
+/* a ToC is done when everything bundled in it is; an empty one when it reached a production system or the go-live target */
+function tocDone(t,c){const mem=t.transports.filter(x=>x.tocId===c.id);if(mem.length)return mem.every(x=>trInProd(t,x));const g=goliveTargetFor(t);return c.syncs.some(s=>s.system&&(s.system===g||trIsProd(s.system)));}
 function tocDoneDate(c){return c.syncs.reduce((d,s)=>s.date&&s.date>d?s.date:d,"");}
 /* what to fold: every finished one except the latest to reach production (a tie goes to the later one in the list) */
-function trFoldPlan(t){const done=t.transports.filter(x=>trComplete(t,x)),tocs=(t.tocs||[]).filter(c=>tocDone(t,c));
+function trFoldPlan(t){const done=t.transports.filter(x=>trInProd(t,x)),tocs=(t.tocs||[]).filter(c=>tocDone(t,c));
   let ref=null,rd="";done.forEach(x=>{const d=trDoneDate(t,x);if(!ref||d>=rd){ref=x;rd=d;}});
   let cref=null,cd="";tocs.forEach(c=>{const d=tocDoneDate(c);if(!cref||d>=cd){cref=c;cd=d;}});
   const can=done.length>1||tocs.length>1,on=can&&trFoldOn();

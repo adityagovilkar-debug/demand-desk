@@ -276,6 +276,13 @@ async function runSelfTest(){
     setViewPref("trFold","0");let P=trFoldPlan(f);ok("Fold: off by default — nothing hidden, but the switch is offered",P.can&&!P.on&&P.hideTr.size===0&&P.done===4);
     setViewPref("trFold","1");P=trFoldPlan(f);
     ok("Fold: the ones in production fold, the last to get there stays as the reference",P.on&&P.hideTr.size===3&&P.ref&&P.ref.id==="st-f3"&&!P.hideTr.has("st-f5"),`ref ${P.ref&&P.ref.id} hidden ${P.hideTr.size}`);
+    {const h1={...mk(9,-15),id:"st-f9",system:"H13",syncs:[{system:"H12",date:efAdd(T0,-16)},{system:"H11",date:efAdd(T0,-15)}]},
+       g={...f,id:"st-fold2",goliveTarget:"",transports:[h1,mk(1,-30),mk(2,-20),mk(3,-10),mk(5,null)]};
+     const Q=trFoldPlan(g);   /* first transport is H13 → the default go-live is H11, yet the H01 ones are in production too */
+     ok("Fold: transports for another landscape count by their own production system (H11 beside H01)",Q.can&&Q.done===4&&Q.hideTr.size===3&&!Q.hideTr.has("st-f5")&&Q.ref.id==="st-f3",`done ${Q.done} hidden ${Q.hideTr.size}`);
+     ok("Go-live: the default target follows the landscape most transports belong to, not the first one",goliveTargetFor(g)==="H01",goliveTargetFor(g));
+     ok("Go-live: a transport that only moved inside its own landscape is bound for that landscape's production",trTargets(g,h1).join()==="H11"&&trComplete(g,h1)&&trTargets(g,g.transports[4]).join()==="H01",trTargets(g,h1).join());
+     g.goliveTarget="H01";const Q2=trFoldPlan(g);ok("Fold: …and the same with the go-live target set to H01",Q2.done===4&&Q2.hideTr.has("st-f9"),`done ${Q2.done}`);}
     state.tasks.push(f);view="demands";activeId="st-fold";activeTab="transports";renderApp();
     const cards=[...document.querySelectorAll("#trList .trcard")].map(c=>c.dataset.trid);
     ok("Fold: the Transports tab shows only what's left plus the reference, under one folded line",cards.length===2&&cards.includes("st-f3")&&cards.includes("st-f5")&&!!document.querySelector("#trList .trfold-bar")&&!!document.querySelector("#trList .trref .trref-note"),cards.join(","));

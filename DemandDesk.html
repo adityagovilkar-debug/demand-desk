@@ -2353,9 +2353,11 @@ function trDescSuggest(t){const hits=[];
     pre=room>=8?head+tt.trim()+tail:head;}
   return (pre+seq).slice(0,60);}
 function reachedSystems(t,tr){const set=new Set();effectiveSyncs(t,tr).forEach(s=>set.add(s.system));return set;}
-function prodTargetFor(t){ /* default go-live target = production tier of the first transport's landscape */
-  const tr=t.transports[0]; if(!tr||!tr.system)return "";
-  const L=tr.system.slice(0,-1); const prod=(state.settings.tiers.find(x=>x.d==="1"));
+function prodTargetFor(t){ /* default go-live target = production tier of the landscape most transports belong to
+     (a tie goes to the earliest) - not simply the first transport's, which may be a one-off for another landscape */
+  const n=new Map();t.transports.forEach(tr=>{if(tr&&tr.system){const L=tr.system.slice(0,-1);n.set(L,(n.get(L)||0)+1);}});
+  let L="",best=0;n.forEach((c,k)=>{if(c>best){best=c;L=k;}});if(!L)return "";
+  const prod=(state.settings.tiers.find(x=>x.d==="1"));
   return prod?L+prod.d:"";
 }
 const WAIT_OPTIONS=["QA team","Functional team","Transport import","Business","Basis","Another team","Me (action needed)"];
@@ -2368,7 +2370,13 @@ function goliveTargetFor(t){return t.goliveTarget||prodTargetFor(t)||"";}
    or to several landscapes at once. Those carry their own destinations (tr.dest), and
    they're complete when every destination has been reached. */
 function trDest(t,tr){return (tr&&tr.dest&&tr.dest.length)?tr.dest.filter(x=>x!==tr.system):[];}   /* a transport is always in its origin */
-function trTargets(t,tr){const d=trDest(t,tr);if(d.length)return d;const g=goliveTargetFor(t);return g?[g]:[];}
+/* A transport with no destinations of its own follows the go-live target - unless it was built in another
+   landscape and everything it reached so far is in that landscape (H13, H12, H11 beside a demand going live
+   in H01): that one is bound for the same tier of its own landscape. */
+function trTargets(t,tr){const d=trDest(t,tr);if(d.length)return d;const g=goliveTargetFor(t);if(!g)return [];
+  const L=tr&&tr.system?tr.system.slice(0,-1):"",GL=g.slice(0,-1);
+  if(L&&L!==GL){const S=effectiveSyncs(t,tr);if(S.length&&S.every(x=>x.system.slice(0,-1)===L))return [L+g.slice(-1)];}
+  return [g];}
 function trMissing(t,tr){const R=reachedSystems(t,tr);return trTargets(t,tr).filter(x=>x!==tr.system&&!R.has(x));}
 function trComplete(t,tr){return trTargets(t,tr).length>0&&trMissing(t,tr).length===0;}
 function golivePending(t){if(!t.transports.length)return null;
@@ -6169,17 +6177,25 @@ function openOldSpec(){const root=document.getElementById("modalRoot");let d=osD
   draw();}
 /* ===================== TRANSPORTS: FOLD THE ONES ALREADY IN PRODUCTION =====================
    A demand with many transports scrolls forever, though most of them are long in production.
-   One switch (remembered) folds every transport and ToC that has reached its go-live target
+   One switch (remembered) folds every transport and ToC that has reached production
    behind a single line, in the Transport map and in the cards. The last one to get there stays
    in view as a point of reference. Numbers keep their place in the release order. */
 const trFoldOn=()=>viewPref("trFold","0")==="1";
-/* the day a transport reached the last of its destinations */
-function trDoneDate(t,tr){const T=trTargets(t,tr);let d="";effectiveSyncs(t,tr).forEach(s=>{if(T.includes(s.system)&&s.date&&s.date>d)d=s.date;});return d;}
-/* a ToC is done when everything bundled in it is; an empty one when it reached the go-live target */
-function tocDone(t,c){const mem=t.transports.filter(x=>x.tocId===c.id);if(mem.length)return mem.every(x=>trComplete(t,x));const g=goliveTargetFor(t);return !!g&&c.syncs.some(s=>s.system===g);}
+/* "in production" = it reached the production system of its own landscape (H01 for a transport
+   bound for H0x, H11 for H1x — its destinations' landscapes, else its origin's), or it reached its
+   go-live target. The demand's single go-live target alone is not enough: one demand can carry
+   transports for several landscapes, each with its own production system. */
+const trProdDigit=()=>{const p=(state.settings.tiers||[]).find(x=>x.d==="1");return p?p.d:"1";};
+const trIsProd=sys=>!!sys&&String(sys).slice(-1)===trProdDigit();
+function trLands(tr){const d=(tr.dest||[]).filter(x=>x&&x!==tr.system);return [...new Set((d.length?d:[tr.system]).map(landscapeOf).filter(Boolean))];}
+function trInProd(t,tr){if(trComplete(t,tr))return true;const L=trLands(tr);if(!L.length)return false;const R=reachedSystems(t,tr);return L.every(l=>R.has(l+trProdDigit()));}
+/* the day a transport got to production (or its last destination) */
+function trDoneDate(t,tr){const T=trTargets(t,tr);let d="";effectiveSyncs(t,tr).forEach(s=>{if((T.includes(s.system)||trIsProd(s.system))&&s.date&&s.date>d)d=s.date;});return d;}
+/* a ToC is done when everything bundled in it is; an empty one when it reached a production system or the go-live target */
+function tocDone(t,c){const mem=t.transports.filter(x=>x.tocId===c.id);if(mem.length)return mem.every(x=>trInProd(t,x));const g=goliveTargetFor(t);return c.syncs.some(s=>s.system&&(s.system===g||trIsProd(s.system)));}
 function tocDoneDate(c){return c.syncs.reduce((d,s)=>s.date&&s.date>d?s.date:d,"");}
 /* what to fold: every finished one except the latest to reach production (a tie goes to the later one in the list) */
-function trFoldPlan(t){const done=t.transports.filter(x=>trComplete(t,x)),tocs=(t.tocs||[]).filter(c=>tocDone(t,c));
+function trFoldPlan(t){const done=t.transports.filter(x=>trInProd(t,x)),tocs=(t.tocs||[]).filter(c=>tocDone(t,c));
   let ref=null,rd="";done.forEach(x=>{const d=trDoneDate(t,x);if(!ref||d>=rd){ref=x;rd=d;}});
   let cref=null,cd="";tocs.forEach(c=>{const d=tocDoneDate(c);if(!cref||d>=cd){cref=c;cd=d;}});
   const can=done.length>1||tocs.length>1,on=can&&trFoldOn();
@@ -8862,6 +8878,13 @@ async function runSelfTest(){
     setViewPref("trFold","0");let P=trFoldPlan(f);ok("Fold: off by default — nothing hidden, but the switch is offered",P.can&&!P.on&&P.hideTr.size===0&&P.done===4);
     setViewPref("trFold","1");P=trFoldPlan(f);
     ok("Fold: the ones in production fold, the last to get there stays as the reference",P.on&&P.hideTr.size===3&&P.ref&&P.ref.id==="st-f3"&&!P.hideTr.has("st-f5"),`ref ${P.ref&&P.ref.id} hidden ${P.hideTr.size}`);
+    {const h1={...mk(9,-15),id:"st-f9",system:"H13",syncs:[{system:"H12",date:efAdd(T0,-16)},{system:"H11",date:efAdd(T0,-15)}]},
+       g={...f,id:"st-fold2",goliveTarget:"",transports:[h1,mk(1,-30),mk(2,-20),mk(3,-10),mk(5,null)]};
+     const Q=trFoldPlan(g);   /* first transport is H13 → the default go-live is H11, yet the H01 ones are in production too */
+     ok("Fold: transports for another landscape count by their own production system (H11 beside H01)",Q.can&&Q.done===4&&Q.hideTr.size===3&&!Q.hideTr.has("st-f5")&&Q.ref.id==="st-f3",`done ${Q.done} hidden ${Q.hideTr.size}`);
+     ok("Go-live: the default target follows the landscape most transports belong to, not the first one",goliveTargetFor(g)==="H01",goliveTargetFor(g));
+     ok("Go-live: a transport that only moved inside its own landscape is bound for that landscape's production",trTargets(g,h1).join()==="H11"&&trComplete(g,h1)&&trTargets(g,g.transports[4]).join()==="H01",trTargets(g,h1).join());
+     g.goliveTarget="H01";const Q2=trFoldPlan(g);ok("Fold: …and the same with the go-live target set to H01",Q2.done===4&&Q2.hideTr.has("st-f9"),`done ${Q2.done}`);}
     state.tasks.push(f);view="demands";activeId="st-fold";activeTab="transports";renderApp();
     const cards=[...document.querySelectorAll("#trList .trcard")].map(c=>c.dataset.trid);
     ok("Fold: the Transports tab shows only what's left plus the reference, under one folded line",cards.length===2&&cards.includes("st-f3")&&cards.includes("st-f5")&&!!document.querySelector("#trList .trfold-bar")&&!!document.querySelector("#trList .trref .trref-note"),cards.join(","));

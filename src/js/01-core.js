@@ -475,9 +475,11 @@ function trDescSuggest(t){const hits=[];
     pre=room>=8?head+tt.trim()+tail:head;}
   return (pre+seq).slice(0,60);}
 function reachedSystems(t,tr){const set=new Set();effectiveSyncs(t,tr).forEach(s=>set.add(s.system));return set;}
-function prodTargetFor(t){ /* default go-live target = production tier of the first transport's landscape */
-  const tr=t.transports[0]; if(!tr||!tr.system)return "";
-  const L=tr.system.slice(0,-1); const prod=(state.settings.tiers.find(x=>x.d==="1"));
+function prodTargetFor(t){ /* default go-live target = production tier of the landscape most transports belong to
+     (a tie goes to the earliest) - not simply the first transport's, which may be a one-off for another landscape */
+  const n=new Map();t.transports.forEach(tr=>{if(tr&&tr.system){const L=tr.system.slice(0,-1);n.set(L,(n.get(L)||0)+1);}});
+  let L="",best=0;n.forEach((c,k)=>{if(c>best){best=c;L=k;}});if(!L)return "";
+  const prod=(state.settings.tiers.find(x=>x.d==="1"));
   return prod?L+prod.d:"";
 }
 const WAIT_OPTIONS=["QA team","Functional team","Transport import","Business","Basis","Another team","Me (action needed)"];
@@ -490,7 +492,13 @@ function goliveTargetFor(t){return t.goliveTarget||prodTargetFor(t)||"";}
    or to several landscapes at once. Those carry their own destinations (tr.dest), and
    they're complete when every destination has been reached. */
 function trDest(t,tr){return (tr&&tr.dest&&tr.dest.length)?tr.dest.filter(x=>x!==tr.system):[];}   /* a transport is always in its origin */
-function trTargets(t,tr){const d=trDest(t,tr);if(d.length)return d;const g=goliveTargetFor(t);return g?[g]:[];}
+/* A transport with no destinations of its own follows the go-live target - unless it was built in another
+   landscape and everything it reached so far is in that landscape (H13, H12, H11 beside a demand going live
+   in H01): that one is bound for the same tier of its own landscape. */
+function trTargets(t,tr){const d=trDest(t,tr);if(d.length)return d;const g=goliveTargetFor(t);if(!g)return [];
+  const L=tr&&tr.system?tr.system.slice(0,-1):"",GL=g.slice(0,-1);
+  if(L&&L!==GL){const S=effectiveSyncs(t,tr);if(S.length&&S.every(x=>x.system.slice(0,-1)===L))return [L+g.slice(-1)];}
+  return [g];}
 function trMissing(t,tr){const R=reachedSystems(t,tr);return trTargets(t,tr).filter(x=>x!==tr.system&&!R.has(x));}
 function trComplete(t,tr){return trTargets(t,tr).length>0&&trMissing(t,tr).length===0;}
 function golivePending(t){if(!t.transports.length)return null;

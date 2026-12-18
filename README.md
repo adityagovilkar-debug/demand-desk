@@ -663,7 +663,11 @@ above).
     always reached (a transport is in the system it was built in), so a whole
     route never lists it. The transport is
     **complete** when every destination is reached. A TR without its own
-    destinations follows the demand's go-live target, as before. Everything that
+    destinations follows the demand's go-live target, as before — unless it was
+    built in another landscape and has only moved inside it (H13 → H12 → H11 on a
+    demand going live in H01): then it is bound for that landscape's same tier
+    (H11). With no go-live target set, the demand takes the production system of
+    the landscape most of its transports belong to. Everything that
     checks completion uses this: the go-live check, object clash warnings, Today,
     the transport pipeline (the TR appears in the lane of each destination
     landscape, waiting at its entrance until it arrives), the run sheet (a TR only
@@ -745,8 +749,10 @@ pipeline on Today opens this page.
   before v47 count from the day the app was upgraded).
 - **Fold the ones in production** (a demand's Transports tab) — on a demand with many
   transports, **↥ Fold N in production** (in the Transport map's heading, or beside
-  Run sheet) folds every transport and ToC that has reached its go-live target behind
-  one line, in the map and in the cards. What's still to move stays, numbered as
+  Run sheet) folds every transport and ToC that has reached production behind one
+  line, in the map and in the cards. Production means the transport's own landscape:
+  one built in H13 and moved to H11 counts as in production even when the demand goes
+  live in H01. What's still to move stays, numbered as
   before, and the **last one to reach production** stays in view, marked, as a point of
   reference. Click the folded line or **↧ Show all** to see everything again. The
   choice is remembered for every demand (in this browser, not in your data file).
