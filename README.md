@@ -743,6 +743,13 @@ pipeline on Today opens this page.
   *Unreleased transports*) comes up on Today's agenda; **Released** clears it. Each
   transport keeps the day it was added and the day it was released (transports made
   before v47 count from the day the app was upgraded).
+- **Fold the ones in production** (a demand's Transports tab) — on a demand with many
+  transports, **↥ Fold N in production** (in the Transport map's heading, or beside
+  Run sheet) folds every transport and ToC that has reached its go-live target behind
+  one line, in the map and in the cards. What's still to move stays, numbered as
+  before, and the **last one to reach production** stays in view, marked, as a point of
+  reference. Click the folded line or **↧ Show all** to see everything again. The
+  choice is remembered for every demand (in this browser, not in your data file).
 
 ### System landscape
 Sync targets are picked from your landscape grid, generated from `H0`–`H6` ×

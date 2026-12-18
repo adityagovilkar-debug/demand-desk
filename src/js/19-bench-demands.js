@@ -208,16 +208,17 @@ function drawTrMap(host,t,onPick){if(!host)return;
     if(onRoute||tg)return `<span class="cell pend ${tg?"tgt":""}" style="--pen:${penVar(x)}" title="${tg?"Destination":"On the route"} — not reached yet"><i></i></span>`;
     return `<span class="cell none"><i></i></span>`;};
   const row=(tr,mem)=>{const i=t.transports.indexOf(tr),miss=trMissing(t,tr);
-    return `<tr class="mtr ${mem?"mem":""} ${trOpen.has(tr.id)?"sel":""}" data-id="${tr.id}"><td class="sq">${p2(i+1)}</td><td><span class="nm">${esc(tr.number||"(unnumbered)")}</span>${isCust(tr)?btag("cust"+(tr.client?" · "+esc(tr.client):""),"var(--teal)"):""}${!tr.released?btag("not released","var(--watch)"):""}<div class="ds">${esc(tr.desc||"")}</div></td>
+    return `<tr class="mtr ${mem?"mem":""} ${trOpen.has(tr.id)?"sel":""} ${FP.on&&FP.ref===tr?"ref":""}" data-id="${tr.id}"><td class="sq">${p2(i+1)}</td><td><span class="nm">${esc(tr.number||"(unnumbered)")}</span>${isCust(tr)?btag("cust"+(tr.client?" · "+esc(tr.client):""),"var(--teal)"):""}${!tr.released?btag("not released","var(--watch)"):""}<div class="ds">${esc(tr.desc||"")}</div></td>
       ${cols.map((x,ci)=>`<td class="c ${first[ci]?"sepL":""}">${cell(tr,x,i,ci)}</td>`).join("")}
       <td class="st">${trComplete(t,tr)?`<span class="good">✓ complete</span>`:trTargets(t,tr).length?(miss.length>3?`<span class="soon" title="Still to reach: ${esc(miss.join(", "))}">→ ${miss.length} systems to go</span>`:`<span class="soon">→ ${esc(miss.join(" · "))}</span>`):`<span class="dim">no target</span>`}</td></tr>`;};
-  let rows="";const inToc=new Set();
-  (t.tocs||[]).forEach(c=>{const mem=t.transports.filter(x=>x.tocId===c.id);mem.forEach(m=>inToc.add(m.id));
-    rows+=`<tr class="toc"><td class="sq">ToC</td><td><span class="nm">${esc(c.number||"(unnumbered ToC)")}</span>${btag("bundles "+mem.length,"var(--accent2)")}<div class="ds">${esc(c.desc||"")}</div></td>
+  let rows="";const inToc=new Set(),FP=trFoldPlan(t);
+  (t.tocs||[]).forEach(c=>{const mem=t.transports.filter(x=>x.tocId===c.id);mem.forEach(m=>inToc.add(m.id));if(FP.hideToc.has(c.id)&&mem.every(m=>FP.hideTr.has(m.id)))return;
+    rows+=`<tr class="toc ${FP.on&&FP.cref===c?"ref":""}"><td class="sq">ToC</td><td><span class="nm">${esc(c.number||"(unnumbered ToC)")}</span>${btag("bundles "+mem.length,"var(--accent2)")}<div class="ds">${esc(c.desc||"")}</div></td>
       ${cols.map((x,ci)=>{const hit=c.syncs.find(s=>s.system===x);return `<td class="c ${first[ci]?"sepL":""}">${hit?`<span class="cell reach" style="--pen:var(--accent2);--d:${ci*40}ms" title="ToC reached ${esc(x)} ${hit.date||""}"><i></i>${hit.date?`<span class="dt">${shortD(hit.date)}</span>`:""}</span>`:`<span class="cell none"><i></i></span>`}</td>`;}).join("")}<td></td></tr>`;
-    mem.forEach(m=>rows+=row(m,true));});
-  t.transports.forEach(tr=>{if(!inToc.has(tr.id))rows+=row(tr,false);});
-  host.innerHTML=`<div class="bsec trmap"><div class="sec-title"><h3>Transport map</h3><div class="ln"></div><span class="faint" style="font-size:10.5px">click a transport to edit it below</span></div>
+    mem.forEach(m=>{if(!FP.hideTr.has(m.id))rows+=row(m,true);});});
+  t.transports.forEach(tr=>{if(!inToc.has(tr.id)&&!FP.hideTr.has(tr.id))rows+=row(tr,false);});
+  {const bar=trFoldBarHTML(FP,"all");if(bar)rows=`<tr class="mfold"><td colspan="${cols.length+3}">${bar}</td></tr>`+rows;}
+  host.innerHTML=`<div class="bsec trmap"><div class="sec-title"><h3>Transport map</h3><div class="ln"></div><span class="faint" style="font-size:10.5px">click a transport to edit it below</span>${trFoldBtn(FP)}</div>
     <div style="overflow-x:auto"><table class="mx ${cols.length>7?"dense":""}" style="min-width:${Math.round(24+210+cols.length*(cols.length>7?40:58)+130)}px"><thead><tr><th></th><th></th>${lands.map((g,gi)=>`<th class="land ${gi?"sepL":""}" colspan="${g.n}">${esc(g.L)} landscape</th>`).join("")}<th></th></tr>
       <tr><th>#</th><th>Transport</th>${cols.map((x,ci)=>`<th class="mxs ${first[ci]?"sepL":""}">${esc(x)}<small>${TIER_S[String(x).slice(-1)]||""}</small></th>`).join("")}<th style="text-align:right">Status</th></tr></thead><tbody>${rows}</tbody></table></div>
     <div class="mxleg"><span><span class="cell origin" style="--pen:var(--pen-2)"><i></i></span>origin</span><span><span class="cell reach" style="--pen:var(--pen-3)"><i></i></span>reached</span><span><span class="cell pend" style="--pen:var(--pen-4)"><i></i></span>on its way</span><span><span class="cell pend tgt" style="--pen:var(--pen-3)"><i></i></span>destination</span><span style="color:var(--accent2)">▌ a ToC brackets the transports it bundles</span></div></div>`;

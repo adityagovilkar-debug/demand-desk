@@ -101,7 +101,7 @@ function openReplay(from,to,title){const D=replayData(from,to),N=D.days.length;i
   const mono=DK.MONO,L=(tx,x,y,o)=>DK.label(c,tx,x,y,o);
   const draw=now=>{if(dead)return;const dpr=window.devicePixelRatio||1,W=ov.clientWidth,H=ov.clientHeight;if(cv.width!==W*dpr||cv.height!==H*dpr){cv.width=W*dpr;cv.height=H*dpr;}
     c.setTransform(dpr,0,0,dpr,0,0);c.globalAlpha=1;c.fillStyle=C.paper;c.fillRect(0,0,W,H);
-    const p=Math.min(1,(now-t0)/dur),fp=p*N,di=Math.min(N-1,Math.floor(fp)),S=cum[di],pad=Math.max(36,W*.06),side=Math.min(300,W*.24),gx=pad,gw=W-pad*2-side-30,top=150;
+    const p=Math.max(0,Math.min(1,(now-t0)/dur)),fp=p*N,di=Math.max(0,Math.min(N-1,Math.floor(fp))),S=cum[di],pad=Math.max(36,W*.06),side=Math.min(300,W*.24),gx=pad,gw=W-pad*2-side-30,top=150;
     L(String(title).toUpperCase(),pad,62,{size:10,spacing:2.4,align:"left",color:C["ink-3"]});
     L(efFmt(D.days[di],{weekday:"short",day:"numeric",month:"long",year:"numeric"}),pad,100,{font:mono,size:30,weight:500,align:"left",color:C.ink});
     /* the days: a column per week, a dot per day — its size the hours, its colour where most of them went */

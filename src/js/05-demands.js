@@ -500,7 +500,7 @@ function renderTransports(body,t){
   /* Bench: the transport map opens a transport's card for editing */
   const pickTr=id=>{trOpen.add(id);drawTrs();const c=body.querySelector(`.trcard[data-trid="${id}"]`);if(c){c.scrollIntoView({block:"center",behavior:motionOn()?"smooth":"auto"});c.classList.remove("pulse");void c.offsetWidth;c.classList.add("pulse");}};
   body.innerHTML=`<div id="readiness"></div><div id="trMap"></div>
-    <div class="sec-title"><h3>Transport requests</h3><div class="ln"></div><button class="sm" id="runSheet" title="The import request for Basis: what's left to import into a system, in order">📋 Run sheet</button><button class="sm" id="expTr" title="Export all transports across all demands to CSV">⬇ CSV</button><button class="sm" id="addTr">＋ Add transport</button></div>
+    <div class="sec-title"><h3>Transport requests</h3><div class="ln"></div><span id="trFoldSlot"></span><button class="sm" id="runSheet" title="The import request for Basis: what's left to import into a system, in order">📋 Run sheet</button><button class="sm" id="expTr" title="Export all transports across all demands to CSV">⬇ CSV</button><button class="sm" id="addTr">＋ Add transport</button></div>
     <p class="faint" style="font-size:12px;margin:-4px 0 10px">Order = release order (use ↑↓). Add a sync target for each system a TR was imported to. If a TR is bundled in a <b>Transport of Copies</b>, its downstream systems are inherited from the ToC. Mark client-dependent config as <b>Customizing</b> to record its client (e.g. H13 / 150); <b>Workbench</b> TRs are client-independent.</p>
     <div id="trList"></div>
     <div class="sec-title" style="margin-top:22px"><h3>Transports of Copies (ToC)</h3><div class="ln"></div><button class="sm" id="addToc">＋ New ToC</button></div>
@@ -530,9 +530,10 @@ function renderTransports(body,t){
   }
 
   function drawTrs(){
-    const host=body.querySelector("#trList");host.innerHTML="";const cidx=clashIndex();
+    const host=body.querySelector("#trList");host.innerHTML="";const cidx=clashIndex(),FP=trFoldPlan(t);
     if(!t.transports.length){host.innerHTML=`<div class="faint" style="font-size:12px;padding:4px 2px">No transports yet.</div>`;const m=body.querySelector("#trMap");if(m)m.innerHTML="";return;}
-    t.transports.forEach((tr,idx)=>{
+    trFoldCards(body,host,FP);
+    t.transports.forEach((tr,idx)=>{if(FP.hideTr.has(tr.id))return;
       const toc=tocFor(t,tr);const reached=reachedSystems(t,tr);const target=goliveTargetFor(t);const cust=isCust(tr);
       const card=document.createElement("div");card.className="trcard"+(cust?" cust":"");card.dataset.trid=tr.id;
       if(benchOn()&&tr.number&&!trOpen.has(tr.id))card.classList.add("collapsed");
@@ -569,7 +570,7 @@ function renderTransports(body,t){
           </div>
         </div>
         <div style="margin-top:8px"><label>Objects in this TR</label><div class="objlink"></div></div>`;
-      const q=s=>card.querySelector(s);
+      trFoldMark(card,FP,tr);const q=s=>card.querySelector(s);
       if(benchOn())DK.scope(q(".trroute"),trRouteDraw(t,tr));
       q(".trtgl").onclick=()=>{if(trOpen.has(tr.id))trOpen.delete(tr.id);else trOpen.add(tr.id);card.classList.toggle("collapsed",!trOpen.has(tr.id));};
       /* destinations: add a whole route (H43 → H42 → H41) or single systems; a pending one can be ticked reached */
@@ -626,9 +627,10 @@ function renderTransports(body,t){
 
   function drawTocs(){
     const host=body.querySelector("#tocList");host.innerHTML="";
-    const tocs=t.tocs||[];
+    const tocs=t.tocs||[],FP=trFoldPlan(t);
     if(!tocs.length){host.innerHTML=`<div class="faint" style="font-size:12px;padding:4px 2px">No Transports of Copies. Create one, then bundle TRs into it above — the bundled TRs inherit wherever the ToC is moved.</div>`;return;}
-    tocs.forEach(c=>{
+    {const bar=trFoldBarHTML(FP,"toc");if(bar)host.insertAdjacentHTML("afterbegin",bar);}
+    tocs.forEach(c=>{if(FP.hideToc.has(c.id))return;
       const members=t.transports.filter(tr=>tr.tocId===c.id);
       const card=document.createElement("div");card.className="trcard toc";
       card.innerHTML=`
@@ -643,7 +645,7 @@ function renderTransports(body,t){
           <div style="flex:1;min-width:260px"><label>ToC moved to systems</label><div class="csyncs"></div><button class="sm caddsync" style="margin-top:4px">＋ Add sync target</button> <button class="sm croute" style="margin-top:4px" title="Every system on a route, with one date">⇢ Move along a route…</button></div>
           <div style="flex:0 0 230px"><label>Bundled TRs</label><div class="faint mono" style="font-size:12px">${members.map(m=>esc(m.number||"(unnumbered)")).join(", ")||"—"}</div><label style="margin-top:10px">Notes</label><input class="cnotes" value="${esc(c.notes)}"></div>
         </div>`;
-      const q=s=>card.querySelector(s);
+      trFoldMark(card,FP,c,true);const q=s=>card.querySelector(s);
       q(".cnum").onchange=e=>{c.number=e.target.value;touch(t);drawTrs();drawReadiness();};
       q(".cdsc").onchange=e=>{c.desc=e.target.value;touch(t);};
       q(".cnotes").onchange=e=>{c.notes=e.target.value;touch(t);};

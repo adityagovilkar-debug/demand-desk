@@ -1777,6 +1777,25 @@
   .os-read{font-family:var(--mono);font-size:10.5px;margin-right:auto;padding-left:12px}
   .os #osPrev{max-height:62vh;overflow:auto}
   .os .grid3 .grid2 input{min-width:0;width:100%;padding-left:6px;padding-right:4px}
+
+  /* ===================== TRANSPORTS: FOLD THE ONES ALREADY IN PRODUCTION ===================== */
+  .trfold-b.on{border-color:var(--pen-3);color:var(--pen-3)}
+  #trFoldSlot{display:contents}
+  .trfold-bar{display:flex;align-items:center;gap:12px;margin:0 0 12px;padding:9px 14px;border:1px dashed var(--line2,var(--line));border-radius:9px;font-size:12.5px;color:var(--muted);cursor:pointer;background:transparent}
+  .trfold-bar:hover{border-color:var(--pen-3);color:var(--ink)}
+  .trfold-bar b{color:var(--ink);font-weight:600}
+  .trfold-bar .mono{font-family:var(--mono);color:var(--ink)}
+  .trfold-bar .go{margin-left:auto;font:600 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--pen-3);white-space:nowrap}
+  .trfold-bar .fdots{display:inline-flex;flex-wrap:wrap;gap:3px;max-width:150px;flex:0 0 auto}
+  .trfold-bar .fdots i{width:6px;height:6px;border-radius:50%;background:var(--pen-3);opacity:.85}
+  .mx tr.mfold td{padding:6px 0 8px}
+  .mx tr.mfold .trfold-bar{margin:0}
+  .mx tr.mtr.ref .nm::after{content:"last to prod";margin-left:8px;font:600 9.5px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--pen-3);border:1px solid var(--pen-3);border-radius:3px;padding:0 4px;vertical-align:1px}
+  .trcard.trref{border-color:color-mix(in srgb,var(--pen-3) 55%,var(--line))}
+  .trref-note{display:flex;align-items:center;gap:7px;margin:6px 0 2px;font:600 10.5px var(--mono);letter-spacing:.05em;color:var(--pen-3)}
+  .trref-note i{width:7px;height:7px;border-radius:50%;background:var(--pen-3)}
+  :root[data-theme="bench"] .trcard.collapsed>.trref-note{display:flex!important;margin-bottom:0}
+  .mx tr.toc.ref .nm::after{content:"last to prod";margin-left:8px;font:600 9.5px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--pen-3);border:1px solid var(--pen-3);border-radius:3px;padding:0 4px;vertical-align:1px}
 </style>
 </head>
 <body>
@@ -3486,7 +3505,7 @@ function renderTransports(body,t){
   /* Bench: the transport map opens a transport's card for editing */
   const pickTr=id=>{trOpen.add(id);drawTrs();const c=body.querySelector(`.trcard[data-trid="${id}"]`);if(c){c.scrollIntoView({block:"center",behavior:motionOn()?"smooth":"auto"});c.classList.remove("pulse");void c.offsetWidth;c.classList.add("pulse");}};
   body.innerHTML=`<div id="readiness"></div><div id="trMap"></div>
-    <div class="sec-title"><h3>Transport requests</h3><div class="ln"></div><button class="sm" id="runSheet" title="The import request for Basis: what's left to import into a system, in order">📋 Run sheet</button><button class="sm" id="expTr" title="Export all transports across all demands to CSV">⬇ CSV</button><button class="sm" id="addTr">＋ Add transport</button></div>
+    <div class="sec-title"><h3>Transport requests</h3><div class="ln"></div><span id="trFoldSlot"></span><button class="sm" id="runSheet" title="The import request for Basis: what's left to import into a system, in order">📋 Run sheet</button><button class="sm" id="expTr" title="Export all transports across all demands to CSV">⬇ CSV</button><button class="sm" id="addTr">＋ Add transport</button></div>
     <p class="faint" style="font-size:12px;margin:-4px 0 10px">Order = release order (use ↑↓). Add a sync target for each system a TR was imported to. If a TR is bundled in a <b>Transport of Copies</b>, its downstream systems are inherited from the ToC. Mark client-dependent config as <b>Customizing</b> to record its client (e.g. H13 / 150); <b>Workbench</b> TRs are client-independent.</p>
     <div id="trList"></div>
     <div class="sec-title" style="margin-top:22px"><h3>Transports of Copies (ToC)</h3><div class="ln"></div><button class="sm" id="addToc">＋ New ToC</button></div>
@@ -3516,9 +3535,10 @@ function renderTransports(body,t){
   }
 
   function drawTrs(){
-    const host=body.querySelector("#trList");host.innerHTML="";const cidx=clashIndex();
+    const host=body.querySelector("#trList");host.innerHTML="";const cidx=clashIndex(),FP=trFoldPlan(t);
     if(!t.transports.length){host.innerHTML=`<div class="faint" style="font-size:12px;padding:4px 2px">No transports yet.</div>`;const m=body.querySelector("#trMap");if(m)m.innerHTML="";return;}
-    t.transports.forEach((tr,idx)=>{
+    trFoldCards(body,host,FP);
+    t.transports.forEach((tr,idx)=>{if(FP.hideTr.has(tr.id))return;
       const toc=tocFor(t,tr);const reached=reachedSystems(t,tr);const target=goliveTargetFor(t);const cust=isCust(tr);
       const card=document.createElement("div");card.className="trcard"+(cust?" cust":"");card.dataset.trid=tr.id;
       if(benchOn()&&tr.number&&!trOpen.has(tr.id))card.classList.add("collapsed");
@@ -3555,7 +3575,7 @@ function renderTransports(body,t){
           </div>
         </div>
         <div style="margin-top:8px"><label>Objects in this TR</label><div class="objlink"></div></div>`;
-      const q=s=>card.querySelector(s);
+      trFoldMark(card,FP,tr);const q=s=>card.querySelector(s);
       if(benchOn())DK.scope(q(".trroute"),trRouteDraw(t,tr));
       q(".trtgl").onclick=()=>{if(trOpen.has(tr.id))trOpen.delete(tr.id);else trOpen.add(tr.id);card.classList.toggle("collapsed",!trOpen.has(tr.id));};
       /* destinations: add a whole route (H43 → H42 → H41) or single systems; a pending one can be ticked reached */
@@ -3612,9 +3632,10 @@ function renderTransports(body,t){
 
   function drawTocs(){
     const host=body.querySelector("#tocList");host.innerHTML="";
-    const tocs=t.tocs||[];
+    const tocs=t.tocs||[],FP=trFoldPlan(t);
     if(!tocs.length){host.innerHTML=`<div class="faint" style="font-size:12px;padding:4px 2px">No Transports of Copies. Create one, then bundle TRs into it above — the bundled TRs inherit wherever the ToC is moved.</div>`;return;}
-    tocs.forEach(c=>{
+    {const bar=trFoldBarHTML(FP,"toc");if(bar)host.insertAdjacentHTML("afterbegin",bar);}
+    tocs.forEach(c=>{if(FP.hideToc.has(c.id))return;
       const members=t.transports.filter(tr=>tr.tocId===c.id);
       const card=document.createElement("div");card.className="trcard toc";
       card.innerHTML=`
@@ -3629,7 +3650,7 @@ function renderTransports(body,t){
           <div style="flex:1;min-width:260px"><label>ToC moved to systems</label><div class="csyncs"></div><button class="sm caddsync" style="margin-top:4px">＋ Add sync target</button> <button class="sm croute" style="margin-top:4px" title="Every system on a route, with one date">⇢ Move along a route…</button></div>
           <div style="flex:0 0 230px"><label>Bundled TRs</label><div class="faint mono" style="font-size:12px">${members.map(m=>esc(m.number||"(unnumbered)")).join(", ")||"—"}</div><label style="margin-top:10px">Notes</label><input class="cnotes" value="${esc(c.notes)}"></div>
         </div>`;
-      const q=s=>card.querySelector(s);
+      trFoldMark(card,FP,c,true);const q=s=>card.querySelector(s);
       q(".cnum").onchange=e=>{c.number=e.target.value;touch(t);drawTrs();drawReadiness();};
       q(".cdsc").onchange=e=>{c.desc=e.target.value;touch(t);};
       q(".cnotes").onchange=e=>{c.notes=e.target.value;touch(t);};
@@ -5968,7 +5989,7 @@ function openReplay(from,to,title){const D=replayData(from,to),N=D.days.length;i
   const mono=DK.MONO,L=(tx,x,y,o)=>DK.label(c,tx,x,y,o);
   const draw=now=>{if(dead)return;const dpr=window.devicePixelRatio||1,W=ov.clientWidth,H=ov.clientHeight;if(cv.width!==W*dpr||cv.height!==H*dpr){cv.width=W*dpr;cv.height=H*dpr;}
     c.setTransform(dpr,0,0,dpr,0,0);c.globalAlpha=1;c.fillStyle=C.paper;c.fillRect(0,0,W,H);
-    const p=Math.min(1,(now-t0)/dur),fp=p*N,di=Math.min(N-1,Math.floor(fp)),S=cum[di],pad=Math.max(36,W*.06),side=Math.min(300,W*.24),gx=pad,gw=W-pad*2-side-30,top=150;
+    const p=Math.max(0,Math.min(1,(now-t0)/dur)),fp=p*N,di=Math.max(0,Math.min(N-1,Math.floor(fp))),S=cum[di],pad=Math.max(36,W*.06),side=Math.min(300,W*.24),gx=pad,gw=W-pad*2-side-30,top=150;
     L(String(title).toUpperCase(),pad,62,{size:10,spacing:2.4,align:"left",color:C["ink-3"]});
     L(efFmt(D.days[di],{weekday:"short",day:"numeric",month:"long",year:"numeric"}),pad,100,{font:mono,size:30,weight:500,align:"left",color:C.ink});
     /* the days: a column per week, a dot per day — its size the hours, its colour where most of them went */
@@ -6146,6 +6167,44 @@ function openOldSpec(){const root=document.getElementById("modalRoot");let d=osD
     q("#osClear").onclick=async()=>{if(await askOk("The draft is emptied so you can start the next one.",{title:"Clear the form?",ok:"Clear"})){d=OS_BLANK();osSave(d);draw();}};
     setTimeout(()=>{const i=root.querySelector('[data-k="demandId"]');if(i&&!d.demandId)i.focus();},40);};
   draw();}
+/* ===================== TRANSPORTS: FOLD THE ONES ALREADY IN PRODUCTION =====================
+   A demand with many transports scrolls forever, though most of them are long in production.
+   One switch (remembered) folds every transport and ToC that has reached its go-live target
+   behind a single line, in the Transport map and in the cards. The last one to get there stays
+   in view as a point of reference. Numbers keep their place in the release order. */
+const trFoldOn=()=>viewPref("trFold","0")==="1";
+/* the day a transport reached the last of its destinations */
+function trDoneDate(t,tr){const T=trTargets(t,tr);let d="";effectiveSyncs(t,tr).forEach(s=>{if(T.includes(s.system)&&s.date&&s.date>d)d=s.date;});return d;}
+/* a ToC is done when everything bundled in it is; an empty one when it reached the go-live target */
+function tocDone(t,c){const mem=t.transports.filter(x=>x.tocId===c.id);if(mem.length)return mem.every(x=>trComplete(t,x));const g=goliveTargetFor(t);return !!g&&c.syncs.some(s=>s.system===g);}
+function tocDoneDate(c){return c.syncs.reduce((d,s)=>s.date&&s.date>d?s.date:d,"");}
+/* what to fold: every finished one except the latest to reach production (a tie goes to the later one in the list) */
+function trFoldPlan(t){const done=t.transports.filter(x=>trComplete(t,x)),tocs=(t.tocs||[]).filter(c=>tocDone(t,c));
+  let ref=null,rd="";done.forEach(x=>{const d=trDoneDate(t,x);if(!ref||d>=rd){ref=x;rd=d;}});
+  let cref=null,cd="";tocs.forEach(c=>{const d=tocDoneDate(c);if(!cref||d>=cd){cref=c;cd=d;}});
+  const can=done.length>1||tocs.length>1,on=can&&trFoldOn();
+  return {can,on,done:done.length,tocsDone:tocs.length,ref,refDate:rd,cref,crefDate:cd,
+    hideTr:new Set(on?done.filter(x=>x!==ref).map(x=>x.id):[]),hideToc:new Set(on?tocs.filter(c=>c!==cref).map(c=>c.id):[])};}
+const trFoldN=(n,one,many)=>n+" "+(n===1?one:many);
+function trFoldBtn(P){if(!P.can)return "";
+  return `<button class="sm trfold-b ${P.on?"on":""}" title="${P.on?"Show every transport again":"Fold away the transports and ToCs already in production — the last one to get there stays as a reference"}">${P.on?"↧ Show all":`↥ Fold ${Math.max(0,P.done-1)+Math.max(0,P.tocsDone-1)} in production`}</button>`;}
+function trFoldDots(n){return `<span class="fdots" aria-hidden="true">${"<i></i>".repeat(Math.min(n,40))}</span>`;}
+/* the line that stands in for what's folded */
+function trFoldBarHTML(P,what){const nT=what!=="toc"?P.hideTr.size:0,nC=what!=="tr"?P.hideToc.size:0;if(!nT&&!nC)return "";
+  const parts=[nT?trFoldN(nT,"transport","transports"):"",nC?trFoldN(nC,"ToC","ToCs"):""].filter(Boolean).join(" and ");
+  const ref=what==="toc"?(P.cref?`last: <span class="mono">${esc(P.cref.number||"(unnumbered ToC)")}</span>${P.crefDate?" on "+shortD(P.crefDate):""}`:"")
+    :(P.ref?`last: <span class="mono">${esc(P.ref.number||"(unnumbered)")}</span>${P.refDate?" on "+shortD(P.refDate):""}`:"");
+  return `<div class="trfold-bar" title="Show them all">${trFoldDots(nT+nC)}<span><b>${parts} already in production</b> · folded${ref?" · "+ref:""}</span><span class="go">Show all</span></div>`;}
+/* the transport cards: the switch in the heading, the folded line on top, the reference card marked */
+function trFoldCards(body,host,P){const slot=body.querySelector("#trFoldSlot");if(slot)slot.innerHTML=trFoldBtn(P);
+  const bar=trFoldBarHTML(P,"tr");if(bar)host.insertAdjacentHTML("afterbegin",bar);}
+function trFoldMark(card,P,x,toc){const isRef=P.on&&(toc?P.cref===x:P.ref===x);if(!isRef)return;const d=toc?P.crefDate:P.refDate;
+  card.classList.add("trref");card.querySelector(".trtop").insertAdjacentHTML("afterend",`<div class="trref-note"><i></i>Last ${toc?"ToC":"transport"} to reach production${d?" · "+shortD(d):""} — kept in view as a reference</div>`);}
+document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest(".trfold-b,.trfold-bar");if(!b)return;
+  const fromCards=!!b.closest("#trList,#tocList,#trFoldSlot"),turnOn=!trFoldOn()&&!b.classList.contains("trfold-bar");
+  setViewPref("trFold",turnOn?"1":"0");renderDetail();
+  if(fromCards){const l=document.getElementById("trList");if(l&&l.previousElementSibling)l.previousElementSibling.previousElementSibling.scrollIntoView({block:"start"});}
+  toast(turnOn?"Transports already in production are folded — this stays on for every demand":"Showing every transport");});
 /* ===================== TRANSPORT RUN SHEET ===================== */
 /* What Basis has to import into one system, in release order. A ToC stands in for the
    TRs bundled in it (imported once, where its first member sits in the order), customizing
@@ -7293,16 +7352,17 @@ function drawTrMap(host,t,onPick){if(!host)return;
     if(onRoute||tg)return `<span class="cell pend ${tg?"tgt":""}" style="--pen:${penVar(x)}" title="${tg?"Destination":"On the route"} — not reached yet"><i></i></span>`;
     return `<span class="cell none"><i></i></span>`;};
   const row=(tr,mem)=>{const i=t.transports.indexOf(tr),miss=trMissing(t,tr);
-    return `<tr class="mtr ${mem?"mem":""} ${trOpen.has(tr.id)?"sel":""}" data-id="${tr.id}"><td class="sq">${p2(i+1)}</td><td><span class="nm">${esc(tr.number||"(unnumbered)")}</span>${isCust(tr)?btag("cust"+(tr.client?" · "+esc(tr.client):""),"var(--teal)"):""}${!tr.released?btag("not released","var(--watch)"):""}<div class="ds">${esc(tr.desc||"")}</div></td>
+    return `<tr class="mtr ${mem?"mem":""} ${trOpen.has(tr.id)?"sel":""} ${FP.on&&FP.ref===tr?"ref":""}" data-id="${tr.id}"><td class="sq">${p2(i+1)}</td><td><span class="nm">${esc(tr.number||"(unnumbered)")}</span>${isCust(tr)?btag("cust"+(tr.client?" · "+esc(tr.client):""),"var(--teal)"):""}${!tr.released?btag("not released","var(--watch)"):""}<div class="ds">${esc(tr.desc||"")}</div></td>
       ${cols.map((x,ci)=>`<td class="c ${first[ci]?"sepL":""}">${cell(tr,x,i,ci)}</td>`).join("")}
       <td class="st">${trComplete(t,tr)?`<span class="good">✓ complete</span>`:trTargets(t,tr).length?(miss.length>3?`<span class="soon" title="Still to reach: ${esc(miss.join(", "))}">→ ${miss.length} systems to go</span>`:`<span class="soon">→ ${esc(miss.join(" · "))}</span>`):`<span class="dim">no target</span>`}</td></tr>`;};
-  let rows="";const inToc=new Set();
-  (t.tocs||[]).forEach(c=>{const mem=t.transports.filter(x=>x.tocId===c.id);mem.forEach(m=>inToc.add(m.id));
-    rows+=`<tr class="toc"><td class="sq">ToC</td><td><span class="nm">${esc(c.number||"(unnumbered ToC)")}</span>${btag("bundles "+mem.length,"var(--accent2)")}<div class="ds">${esc(c.desc||"")}</div></td>
+  let rows="";const inToc=new Set(),FP=trFoldPlan(t);
+  (t.tocs||[]).forEach(c=>{const mem=t.transports.filter(x=>x.tocId===c.id);mem.forEach(m=>inToc.add(m.id));if(FP.hideToc.has(c.id)&&mem.every(m=>FP.hideTr.has(m.id)))return;
+    rows+=`<tr class="toc ${FP.on&&FP.cref===c?"ref":""}"><td class="sq">ToC</td><td><span class="nm">${esc(c.number||"(unnumbered ToC)")}</span>${btag("bundles "+mem.length,"var(--accent2)")}<div class="ds">${esc(c.desc||"")}</div></td>
       ${cols.map((x,ci)=>{const hit=c.syncs.find(s=>s.system===x);return `<td class="c ${first[ci]?"sepL":""}">${hit?`<span class="cell reach" style="--pen:var(--accent2);--d:${ci*40}ms" title="ToC reached ${esc(x)} ${hit.date||""}"><i></i>${hit.date?`<span class="dt">${shortD(hit.date)}</span>`:""}</span>`:`<span class="cell none"><i></i></span>`}</td>`;}).join("")}<td></td></tr>`;
-    mem.forEach(m=>rows+=row(m,true));});
-  t.transports.forEach(tr=>{if(!inToc.has(tr.id))rows+=row(tr,false);});
-  host.innerHTML=`<div class="bsec trmap"><div class="sec-title"><h3>Transport map</h3><div class="ln"></div><span class="faint" style="font-size:10.5px">click a transport to edit it below</span></div>
+    mem.forEach(m=>{if(!FP.hideTr.has(m.id))rows+=row(m,true);});});
+  t.transports.forEach(tr=>{if(!inToc.has(tr.id)&&!FP.hideTr.has(tr.id))rows+=row(tr,false);});
+  {const bar=trFoldBarHTML(FP,"all");if(bar)rows=`<tr class="mfold"><td colspan="${cols.length+3}">${bar}</td></tr>`+rows;}
+  host.innerHTML=`<div class="bsec trmap"><div class="sec-title"><h3>Transport map</h3><div class="ln"></div><span class="faint" style="font-size:10.5px">click a transport to edit it below</span>${trFoldBtn(FP)}</div>
     <div style="overflow-x:auto"><table class="mx ${cols.length>7?"dense":""}" style="min-width:${Math.round(24+210+cols.length*(cols.length>7?40:58)+130)}px"><thead><tr><th></th><th></th>${lands.map((g,gi)=>`<th class="land ${gi?"sepL":""}" colspan="${g.n}">${esc(g.L)} landscape</th>`).join("")}<th></th></tr>
       <tr><th>#</th><th>Transport</th>${cols.map((x,ci)=>`<th class="mxs ${first[ci]?"sepL":""}">${esc(x)}<small>${TIER_S[String(x).slice(-1)]||""}</small></th>`).join("")}<th style="text-align:right">Status</th></tr></thead><tbody>${rows}</tbody></table></div>
     <div class="mxleg"><span><span class="cell origin" style="--pen:var(--pen-2)"><i></i></span>origin</span><span><span class="cell reach" style="--pen:var(--pen-3)"><i></i></span>reached</span><span><span class="cell pend" style="--pen:var(--pen-4)"><i></i></span>on its way</span><span><span class="cell pend tgt" style="--pen:var(--pen-3)"><i></i></span>destination</span><span style="color:var(--accent2)">▌ a ToC brackets the transports it bundles</span></div></div>`;
@@ -8796,6 +8856,17 @@ async function runSelfTest(){
     window.stDocsPrompt=true;const s0=c.status;setDemandStatus(c,"delivered");await sleep(motionOn()?1100:350);const asked=!!document.getElementById("docsSheet");window.stDocsPrompt=false;
     document.getElementById("modalRoot").innerHTML="";c.status=s0;c.timeline=c.timeline.filter(e=>!(e.type==="status"&&e.to==="delivered"));
     ok("Documents: delivering a demand opens the checklist",asked);view="today";renderApp();}
+   {const realFold=viewPref("trFold",null),T0=todayStr(),mk=(n,days,toc)=>({id:"st-f"+n,number:"STK90000"+n,desc:"Fold "+n,system:"H03",released:true,kind:"workbench",client:"",syncs:days==null?[]:[{system:"H02",date:efAdd(T0,days-1)},{system:"H01",date:efAdd(T0,days)}],tocId:toc||"",toc:"",objectIds:[],dest:[],notes:"",addedOn:efAdd(T0,-60),releasedOn:efAdd(T0,-60)});
+    const f={id:"st-fold",demandId:"ST-FOLD",title:"Fold sample",status:"progress",system:"H03",goliveTarget:"H01",receivedDate:efAdd(T0,-60),timeline:[],objects:[],subtasks:[],
+      transports:[mk(1,-30),mk(2,-20),mk(3,-10),mk(4,-25),mk(5,null)],tocs:[]};
+    setViewPref("trFold","0");let P=trFoldPlan(f);ok("Fold: off by default — nothing hidden, but the switch is offered",P.can&&!P.on&&P.hideTr.size===0&&P.done===4);
+    setViewPref("trFold","1");P=trFoldPlan(f);
+    ok("Fold: the ones in production fold, the last to get there stays as the reference",P.on&&P.hideTr.size===3&&P.ref&&P.ref.id==="st-f3"&&!P.hideTr.has("st-f5"),`ref ${P.ref&&P.ref.id} hidden ${P.hideTr.size}`);
+    state.tasks.push(f);view="demands";activeId="st-fold";activeTab="transports";renderApp();
+    const cards=[...document.querySelectorAll("#trList .trcard")].map(c=>c.dataset.trid);
+    ok("Fold: the Transports tab shows only what's left plus the reference, under one folded line",cards.length===2&&cards.includes("st-f3")&&cards.includes("st-f5")&&!!document.querySelector("#trList .trfold-bar")&&!!document.querySelector("#trList .trref .trref-note"),cards.join(","));
+    if(realFold===null){try{localStorage.removeItem("demanddesk.trFold");}catch(e){}}else setViewPref("trFold",realFold);
+    state.tasks=state.tasks.filter(x=>x.id!=="st-fold");view="today";renderApp();}
    ok("Encryption warning shows while secrets are unencrypted",!!encWarnHTML()||viewPref("encWarn.until","")>T);}
 
   sec("Screens");

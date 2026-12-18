@@ -270,6 +270,17 @@ async function runSelfTest(){
     window.stDocsPrompt=true;const s0=c.status;setDemandStatus(c,"delivered");await sleep(motionOn()?1100:350);const asked=!!document.getElementById("docsSheet");window.stDocsPrompt=false;
     document.getElementById("modalRoot").innerHTML="";c.status=s0;c.timeline=c.timeline.filter(e=>!(e.type==="status"&&e.to==="delivered"));
     ok("Documents: delivering a demand opens the checklist",asked);view="today";renderApp();}
+   {const realFold=viewPref("trFold",null),T0=todayStr(),mk=(n,days,toc)=>({id:"st-f"+n,number:"STK90000"+n,desc:"Fold "+n,system:"H03",released:true,kind:"workbench",client:"",syncs:days==null?[]:[{system:"H02",date:efAdd(T0,days-1)},{system:"H01",date:efAdd(T0,days)}],tocId:toc||"",toc:"",objectIds:[],dest:[],notes:"",addedOn:efAdd(T0,-60),releasedOn:efAdd(T0,-60)});
+    const f={id:"st-fold",demandId:"ST-FOLD",title:"Fold sample",status:"progress",system:"H03",goliveTarget:"H01",receivedDate:efAdd(T0,-60),timeline:[],objects:[],subtasks:[],
+      transports:[mk(1,-30),mk(2,-20),mk(3,-10),mk(4,-25),mk(5,null)],tocs:[]};
+    setViewPref("trFold","0");let P=trFoldPlan(f);ok("Fold: off by default — nothing hidden, but the switch is offered",P.can&&!P.on&&P.hideTr.size===0&&P.done===4);
+    setViewPref("trFold","1");P=trFoldPlan(f);
+    ok("Fold: the ones in production fold, the last to get there stays as the reference",P.on&&P.hideTr.size===3&&P.ref&&P.ref.id==="st-f3"&&!P.hideTr.has("st-f5"),`ref ${P.ref&&P.ref.id} hidden ${P.hideTr.size}`);
+    state.tasks.push(f);view="demands";activeId="st-fold";activeTab="transports";renderApp();
+    const cards=[...document.querySelectorAll("#trList .trcard")].map(c=>c.dataset.trid);
+    ok("Fold: the Transports tab shows only what's left plus the reference, under one folded line",cards.length===2&&cards.includes("st-f3")&&cards.includes("st-f5")&&!!document.querySelector("#trList .trfold-bar")&&!!document.querySelector("#trList .trref .trref-note"),cards.join(","));
+    if(realFold===null){try{localStorage.removeItem("demanddesk.trFold");}catch(e){}}else setViewPref("trFold",realFold);
+    state.tasks=state.tasks.filter(x=>x.id!=="st-fold");view="today";renderApp();}
    ok("Encryption warning shows while secrets are unencrypted",!!encWarnHTML()||viewPref("encWarn.until","")>T);}
 
   sec("Screens");
