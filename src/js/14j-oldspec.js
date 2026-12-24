@@ -17,7 +17,7 @@ function osObjects(txt){const types=objTypes(),low=x=>String(x).toLowerCase();
     return{id:uid(),name,type,action:action||"Modified",desc:rest.join(" — "),ackClash:[]};}).filter(o=>o.name);}
 /* transports, one a line: the number, its text, and where it reached after an arrow — H03K900123 Payroll fix → H02 H01 */
 function osTransports(txt,origin){return String(txt||"").split(/\n/).map(l=>l.trim()).filter(Boolean).map(l=>{const [head,tail]=l.split(/\s*(?:→|->)\s*/);
-    const toks=String(head||"").split(/\s+/),i=toks.findIndex(x=>/^[A-Z0-9]{3}K\d{5,7}$/i.test(x)),number=i>=0?toks[i].toUpperCase():"";if(i>=0)toks.splice(i,1);
+    const toks=String(head||"").split(/\s+/),i=toks.findIndex(x=>/^[A-Z0-9]{3}K\d[A-Z0-9]{4,6}$/i.test(x)),number=i>=0?toks[i].toUpperCase():"";if(i>=0)toks.splice(i,1);
     const reached=String(tail||"").split(/[\s,]+/).map(x=>x.trim().toUpperCase()).filter(x=>/^[A-Z][A-Z0-9]\d$/.test(x));
     return{id:uid(),number,desc:toks.join(" ").replace(/^[:\-–—|\s]+/,""),system:number?number.slice(0,3):(origin||""),released:true,kind:"workbench",client:"",
       syncs:reached.map(s=>({system:s,date:""})),tocId:"",toc:"",objectIds:[],dest:[],notes:"",addedOn:todayStr(),releasedOn:""};}).filter(t=>t.number||t.desc);}
@@ -33,7 +33,7 @@ function osDemand(d){const objects=osObjects(d.objects),transports=osTransports(
     timeline:[{id:uid(),ts:osTs(rec,"09"),type:"status",from:"",to:"progress",note:""},{id:uid(),ts:osTs(del,"16"),type:"status",from:"progress",to:"delivered",note:""},
       {id:uid(),ts:osTs(del,"17"),type:"status",from:"delivered",to:"closed",note:""},{id:uid(),ts:Date.now(),type:"note",from:"",to:"",note:"Back-filled from my notes — a spec for an old demand"}],
     subtasks:String(d.steps||"").split(/\n/).map(l=>l.replace(/^[-*•\d.)\s]+/,"").trim()).filter(Boolean).map(s=>({id:uid(),title:s,done:true,receivedDate:rec,dueDate:"",collapsed:false,comments:[],children:[]})),
-    objects,transports,tocs:[],comments:[],reference:osLinks(d.links),estimate:0,lessons:[],createdAt:Date.now(),updatedAt:Date.now()};
+    objects,transports,tocs:[],comments:[],reference:osLinks(d.links),estimate:0,lessons:[],createdAt:osTs(rec,"09"),updatedAt:Date.now()};
   return t;}
 /* what your own notes say about the objects you typed */
 function osNotesHint(d){const names=osObjects(d.objects).map(o=>o.name).filter(n=>n.length>=4).slice(0,8);if(!names.length)return "";

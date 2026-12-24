@@ -315,7 +315,9 @@ function renderDetail(){
    const co=host.querySelector(".cb-obj");if(co)co.onclick=()=>{activeTab="objects";renderDetail();enterPulse("detail");};
    const ob=host.querySelector(".clashband canvas");if(ob&&benchOn())DK.scope(ob,drawOrbit);
    const nt=host.querySelector(".natick");if(nt)DK.scope(nt,drawTick);}
-  host.querySelector("#btnDelTask").onclick=()=>deleteWithUndo(`Deleted ${demandLabel(t)}`,()=>{state.tasks=state.tasks.filter(x=>x.id!==t.id);state.efforts=state.efforts.filter(e=>e.taskId!==t.id);state.meetings.forEach(m=>m.taskIds=m.taskIds.filter(id=>id!==t.id));state.journal.forEach(j=>j.taskIds=(j.taskIds||[]).filter(id=>id!==t.id));state.debug.forEach(s=>{if(s.taskId===t.id)s.taskId="";});state.images.forEach(im=>im.links=im.links.filter(l=>!(l.kind==="demand"&&l.id===t.id)));activeId=null;});
+  host.querySelector("#btnDelTask").onclick=()=>deleteWithUndo(`Deleted ${demandLabel(t)}`,()=>{state.tasks=state.tasks.filter(x=>x.id!==t.id);state.efforts=state.efforts.filter(e=>e.taskId!==t.id);state.meetings.forEach(m=>m.taskIds=m.taskIds.filter(id=>id!==t.id));state.journal.forEach(j=>j.taskIds=(j.taskIds||[]).filter(id=>id!==t.id));state.debug.forEach(s=>{if(s.taskId===t.id)s.taskId="";});state.images.forEach(im=>im.links=im.links.filter(l=>!(l.kind==="demand"&&l.id===t.id)));
+    state.jobs.forEach(j=>j.taskIds=(j.taskIds||[]).filter(id=>id!==t.id));state.wins.forEach(w=>{if(w.taskId===t.id)w.taskId="";});state.playbook.forEach(p=>{if(p.fromTaskId===t.id)p.fromTaskId="";});
+    state.tasks.forEach(x=>(x.objects||[]).forEach(o=>{if(o.ackClash)o.ackClash=o.ackClash.filter(id=>id!==t.id);}));activeId=null;});
   host.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{activeTab=b.dataset.tab;renderDetail();enterPulse("detail");});
   const body=host.querySelector("#detailBody");
   if(activeTab==="overview")renderOverview(body,t);
@@ -428,7 +430,14 @@ function renderTree(host,t,list,rr){
     if(kids&&!s.collapsed)renderTree(node.querySelector(".children"),t,s.children,rr);
     host.appendChild(node);});
 }
-function editInline(span,val,cb){const inp=document.createElement("input");inp.value=val;inp.style.width="100%";span.replaceWith(inp);inp.focus();inp.select();const done=()=>cb(inp.value.trim());inp.onblur=done;inp.onkeydown=e=>{if(e.key==="Enter")inp.blur();if(e.key==="Escape"){e.stopPropagation();inp.value=val;inp.blur();}};}
+/* Text of several lines opens in a box of several lines: a one-line field dropped the line breaks, so just
+   clicking a comment and leaving it ran its lines together. Nothing changed = nothing touched. */
+function editInline(span,val,cb){val=String(val||"");const multi=/\n/.test(val),inp=document.createElement(multi?"textarea":"input");
+  inp.value=val;inp.style.width="100%";if(multi){inp.rows=Math.min(14,val.split("\n").length+1);inp.title="Ctrl+Enter to finish · Esc to leave it as it was";}
+  span.replaceWith(inp);inp.focus();if(!multi)inp.select();let over=false;
+  const done=()=>{if(over)return;over=true;if(editInline.cur===done)editInline.cur=null;const v=inp.value.trim();if(v===val.trim()){inp.replaceWith(span);return;}cb(v);};
+  editInline.cur=done;inp.onblur=done;
+  inp.onkeydown=e=>{if(e.key==="Enter"&&(!multi||e.ctrlKey||e.metaKey)){e.preventDefault();inp.blur();}if(e.key==="Escape"){e.stopPropagation();inp.value=val;inp.blur();}};}
 
 function fmtTs(ts){const d=new Date(ts),y=d.getFullYear()!==new Date().getFullYear();return d.toLocaleDateString("en-GB",{day:"2-digit",month:"short",...(y?{year:"numeric"}:{})})+" · "+d.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});}
 function renderComments(host,owner,onChange){
@@ -533,6 +542,9 @@ function renderTransports(body,t){
     const host=body.querySelector("#trList");host.innerHTML="";const cidx=clashIndex(),FP=trFoldPlan(t);
     if(!t.transports.length){host.innerHTML=`<div class="faint" style="font-size:12px;padding:4px 2px">No transports yet.</div>`;const m=body.querySelector("#trMap");if(m)m.innerHTML="";return;}
     trFoldCards(body,host,FP);
+    /* ↑ ↓ go past folded transports to the next one you can see */
+    const step=(i,d)=>{let k=i+d;while(k>=0&&k<t.transports.length&&FP.hideTr.has(t.transports[k].id))k+=d;return k>=0&&k<t.transports.length?k:-1;};
+    const shift=(i,d)=>{const k=step(i,d);if(k<0)return;const [x]=t.transports.splice(i,1);t.transports.splice(k,0,x);touch(t);drawTrs();drawReadiness();};
     t.transports.forEach((tr,idx)=>{if(FP.hideTr.has(tr.id))return;
       const toc=tocFor(t,tr);const reached=reachedSystems(t,tr);const target=goliveTargetFor(t);const cust=isCust(tr);
       const card=document.createElement("div");card.className="trcard"+(cust?" cust":"");card.dataset.trid=tr.id;
@@ -541,7 +553,7 @@ function renderTransports(body,t){
       card.innerHTML=`
         <div class="trtop">
           <span class="seq">${idx+1}</span>
-          <span class="reorder"><button class="ghost sm up" title="Move up" ${idx===0?"disabled":""}>↑</button><button class="ghost sm down" title="Move down" ${idx===t.transports.length-1?"disabled":""}>↓</button></span>
+          <span class="reorder"><button class="ghost sm up" title="Move up" ${step(idx,-1)<0?"disabled":""}>↑</button><button class="ghost sm down" title="Move down" ${step(idx,1)<0?"disabled":""}>↓</button></span>
           <input class="mono num" value="${esc(tr.number)}" placeholder="H03K9..">
           <input class="dsc" value="${esc(tr.desc)}" placeholder="Short description">
           <select class="kind" title="Workbench = client-independent · Customizing = client-specific">
@@ -594,8 +606,8 @@ function renderTransports(body,t){
         const c=normToc({number:n.trim(),desc:tr.desc});(t.tocs=t.tocs||[]).push(c);tr.tocId=c.id;touch(t);drawTrs();drawTocs();drawReadiness();
         toast(`${c.number||"New ToC"} created and ${tr.number||"the transport"} bundled in — record where the ToC moves under Transports of Copies`);};}
       q(".del").onclick=()=>deleteWithUndo(`Deleted transport ${tr.number||"(unnumbered)"}`,()=>{t.transports=t.transports.filter(x=>x.id!==tr.id);touch(t);});
-      q(".up").onclick=()=>{if(idx>0){[t.transports[idx-1],t.transports[idx]]=[t.transports[idx],t.transports[idx-1]];touch(t);drawTrs();drawReadiness();}};
-      q(".down").onclick=()=>{if(idx<t.transports.length-1){[t.transports[idx+1],t.transports[idx]]=[t.transports[idx],t.transports[idx+1]];touch(t);drawTrs();drawReadiness();}};
+      q(".up").onclick=()=>shift(idx,-1);
+      q(".down").onclick=()=>shift(idx,1);
       const syncHost=q(".syncs");
       /* synced straight to many systems: the same grid as a ToC, date rows behind Edit moves */
       const drawSyncs=()=>{syncHost.innerHTML="";const n=tr.syncs.filter(s=>s.system).length,many=n>3,open=!many||tocEdit.has(tr.id),ab=q(".addsync");
@@ -703,6 +715,8 @@ function exportTransportsCSV(){
 /* ----- TECH SPEC ----- */
 function specSubsHtml(list){return `<ul>${list.map(s=>`<li>[${s.done?"✓":"&nbsp;"}] ${esc(s.title)}${s.dueDate?` <i>(due ${s.dueDate})</i>`:""}${s.children.length?specSubsHtml(s.children):""}</li>`).join("")}</ul>`;}
 function specSubsMd(list,d){let o="";list.forEach(s=>{o+=`${"  ".repeat(d)}- [${s.done?"x":" "}] ${s.title}${s.dueDate?` _(due ${s.dueDate})_`:""}\n`;o+=specSubsMd(s.children,d+1);});return o;}
+/* text going into a Markdown table cell: a | or a line break would break the row */
+const mdCell=x=>String(x==null?"":x).replace(/\|/g,"\\|").replace(/\r?\n/g," ");
 function buildTechSpecHTML(t){
   const calls=meetingsForTask(t.id);
   return `<h1>Post-Delivery Technical Specification</h1>
@@ -711,7 +725,7 @@ function buildTechSpecHTML(t){
    ${(()=>{const e=epicById(t.epicId);return e?`<p class="meta"><b>Epic:</b> ${esc(epicLabel(e))}${e.owner?" ("+esc(e.owner)+")":""}</p>`:"";})()}
    ${(t.project||t.theme)?`<p class="meta"><b>Project:</b> ${esc(t.project)||"—"} &nbsp;|&nbsp; <b>Theme:</b> ${esc(t.theme)||"—"}</p>`:""}
    ${(reworkCount(t)||deliveredDates(t).length)?`<p class="meta"><b>Delivered:</b> ${deliveredDates(t).join(", ")||"—"} &nbsp;|&nbsp; <b>Rework cycles:</b> ${reworkCount(t)}</p>`:""}
-   <h3>1. Functional Requirement</h3><p>${esc(t.description)||"<i>none captured</i>"}</p>
+   <h3>1. Functional Requirement</h3><p style="white-space:pre-wrap">${esc(t.description)||"<i>none captured</i>"}</p>
    <h3>2. Work Breakdown (as delivered)</h3>${t.subtasks.length?specSubsHtml(t.subtasks):"<p><i>no subtasks</i></p>"}
    <h3>3. Objects Changed</h3>${t.objects.length?`<table><tr><th>Object</th><th>Type</th><th>Action</th><th>Description</th><th>In TR(s)</th></tr>${t.objects.map(o=>`<tr><td>${esc(o.name)}</td><td>${esc(o.type)}</td><td>${esc(o.action)}</td><td>${esc(o.desc)}</td><td>${trsForObject(t,o.id).map(x=>esc(x.number||"")).join(", ")||"—"}</td></tr>`).join("")}</table>`:"<p><i>none logged</i></p>"}
    <h3>4. Transports</h3>${t.transports.length?`<table><tr><th>#</th><th>TR</th><th>Kind</th><th>Origin</th><th>Reached (incl. via ToC)</th><th>Destinations</th><th>ToC</th><th>Released</th></tr>${t.transports.map((tr,i)=>{const toc=tocFor(t,tr);const cl=isCust(tr)&&tr.client?" / "+esc(tr.client):"";return `<tr><td>${i+1}</td><td>${esc(tr.number)}${tr.desc?" – "+esc(tr.desc):""}</td><td>${isCust(tr)?"Customizing":"Workbench"}</td><td>${esc(tr.system)}${cl}</td><td>${effectiveSyncs(t,tr).map(s=>esc(s.system)+cl+(s.date?" ("+s.date+")":"")+(s.via?" via ToC":"")).join(", ")||"—"}</td><td>${esc(trTargets(t,tr).join(" → "))||"—"}${trComplete(t,tr)?" ✓":""}</td><td>${toc?esc(toc.number):"—"}</td><td>${tr.released?"Yes":"No"}</td></tr>`;}).join("")}</table>${(t.tocs&&t.tocs.length)?`<p style="margin-top:6px"><b>Transports of Copies:</b> ${t.tocs.map(c=>esc(c.number)+(c.syncs.filter(s=>s.system).length?" → "+c.syncs.filter(s=>s.system).map(s=>esc(s.system)).join(", "):"")).join(" · ")}</p>`:""}`:"<p><i>none logged</i></p>"}
@@ -731,14 +745,14 @@ function buildTechSpecMarkdown(t){
   L.push(`### 1. Functional Requirement`,t.description||"_(none captured)_",``);
   L.push(`### 2. Work Breakdown (as delivered)`,t.subtasks.length?specSubsMd(t.subtasks,0):"_(no subtasks)_",``);
   L.push(`### 3. Objects Changed`);
-  if(t.objects.length){L.push(`| Object | Type | Action | Description | In TR(s) |`,`|---|---|---|---|---|`);t.objects.forEach(o=>L.push(`| ${o.name} | ${o.type} | ${o.action} | ${(o.desc||"").replace(/\n/g," ")} | ${trsForObject(t,o.id).map(x=>x.number||"").join(", ")||"—"} |`));}else L.push("_(none logged)_");
+  if(t.objects.length){L.push(`| Object | Type | Action | Description | In TR(s) |`,`|---|---|---|---|---|`);t.objects.forEach(o=>L.push(`| ${mdCell(o.name)} | ${mdCell(o.type)} | ${o.action} | ${mdCell(o.desc)} | ${trsForObject(t,o.id).map(x=>x.number||"").join(", ")||"—"} |`));}else L.push("_(none logged)_");
   L.push(``,`### 4. Transports`);
-  if(t.transports.length){L.push(`| # | TR | Kind | Origin | Reached (incl. via ToC) | Destinations | ToC | Released |`,`|---|---|---|---|---|---|---|---|`);t.transports.forEach((tr,i)=>{const toc=tocFor(t,tr);const cl=isCust(tr)&&tr.client?" / "+tr.client:"";const sy=effectiveSyncs(t,tr).map(s=>`${s.system}${cl}${s.date?" ("+s.date+")":""}${s.via?" via ToC":""}`).join(", ");L.push(`| ${i+1} | ${tr.number}${tr.desc?" – "+tr.desc:""} | ${isCust(tr)?"Customizing":"Workbench"} | ${tr.system}${cl} | ${sy||"—"} | ${trTargets(t,tr).join(" → ")||"—"}${trComplete(t,tr)?" ✓":""} | ${toc?toc.number:"—"} | ${tr.released?"Yes":"No"} |`);});if(t.tocs&&t.tocs.length){L.push(``,`**Transports of Copies:** `+t.tocs.map(c=>c.number+(c.syncs.filter(s=>s.system).length?" → "+c.syncs.filter(s=>s.system).map(s=>s.system).join(", "):"")).join(" · "));}}else L.push("_(none logged)_");
+  if(t.transports.length){L.push(`| # | TR | Kind | Origin | Reached (incl. via ToC) | Destinations | ToC | Released |`,`|---|---|---|---|---|---|---|---|`);t.transports.forEach((tr,i)=>{const toc=tocFor(t,tr);const cl=isCust(tr)&&tr.client?" / "+tr.client:"";const sy=effectiveSyncs(t,tr).map(s=>`${s.system}${cl}${s.date?" ("+s.date+")":""}${s.via?" via ToC":""}`).join(", ");L.push(`| ${i+1} | ${mdCell(tr.number)}${tr.desc?" – "+mdCell(tr.desc):""} | ${isCust(tr)?"Customizing":"Workbench"} | ${tr.system}${cl} | ${sy||"—"} | ${trTargets(t,tr).join(" → ")||"—"}${trComplete(t,tr)?" ✓":""} | ${toc?toc.number:"—"} | ${tr.released?"Yes":"No"} |`);});if(t.tocs&&t.tocs.length){L.push(``,`**Transports of Copies:** `+t.tocs.map(c=>c.number+(c.syncs.filter(s=>s.system).length?" → "+c.syncs.filter(s=>s.system).map(s=>s.system).join(", "):"")).join(" · "));}}else L.push("_(none logged)_");
   L.push(``,`### 5. Decisions & Clarifications (from meetings)`);
   if(calls.length)calls.forEach(c=>{L.push(`**${c.date} — ${c.title}** ${c.team?"["+c.team+"] ":""}${c.attendees?"("+c.attendees+")":""}`,``,c.body||"",``);});else L.push("_(no linked meetings)_");
   L.push(``,`### 6. Working Notes & Change History`,t.notes||"_(none)_");
   if(t.comments&&t.comments.length){L.push(``,`**Comments:**`);t.comments.forEach(c=>L.push(`- _${fmtTs(c.ts)}_ — ${c.text.replace(/\n/g," ")}`));}
-  if(t.reference&&t.reference.length){L.push(``,`### 7. Reference / Endpoints`,`| Label | Value |`,`|---|---|`);t.reference.forEach(r=>L.push(`| ${r.label} | ${r.secret?"(secret — held in app)":(r.value||"").replace(/\n/g," ")} |`));}
+  if(t.reference&&t.reference.length){L.push(``,`### 7. Reference / Endpoints`,`| Label | Value |`,`|---|---|`);t.reference.forEach(r=>L.push(`| ${mdCell(r.label)} | ${r.secret?"(secret — held in app)":mdCell(r.value)} |`));}
   return L.join("\n");
 }
 function openTechSpec(t){
@@ -906,9 +920,9 @@ function openLinkMeetingModal(t){
 function openTaskModal(existing){
   const t=existing||{};const root=document.getElementById("modalRoot");
   root.innerHTML=`<div class="modal-bg"><div class="modal" style="width:680px"><h2>${existing?"Edit demand":"New demand / task"}</h2>
-    <div class="mg"><div class="mg-h">What</div><div class="grid2"><div class="field"><label>Demand ID</label><input id="m-demand" class="mono" value="${esc(t.demandId)||""}" placeholder="DMND-12345"></div><div class="field"><label>Type</label><select id="m-type">${TASK_TYPES.map(x=>`<option ${x===t.type?"selected":""}>${x}</option>`).join("")}</select></div></div><div class="field"><label>Title</label><input id="m-title" value="${esc(t.title)||""}" placeholder="Short description of the requirement"></div><div class="field"><label>Description</label><textarea id="m-desc">${esc(t.description)||""}</textarea></div></div>
+    <div class="mg"><div class="mg-h">What</div><div class="grid2"><div class="field"><label>Demand ID</label><input id="m-demand" class="mono" value="${esc(t.demandId)||""}" placeholder="DMND-12345"></div><div class="field"><label>Type</label><select id="m-type">${(t.type&&!TASK_TYPES.includes(t.type)?[t.type,...TASK_TYPES]:TASK_TYPES).map(x=>`<option ${x===t.type?"selected":""}>${esc(x)}</option>`).join("")}</select></div></div><div class="field"><label>Title</label><input id="m-title" value="${esc(t.title)||""}" placeholder="Short description of the requirement"></div><div class="field"><label>Description</label><textarea id="m-desc">${esc(t.description)||""}</textarea></div></div>
     <div class="mg"><div class="mg-h">Where</div><div class="grid2"><div class="field"><label>Source system</label><select id="m-sys">${systemOptions(existing?t.system:(t.system||state.settings.defaultSystem))}</select></div><div class="field"><label>Client / mandant</label><select id="m-client">${clientOptions(existing?t.system:(t.system||state.settings.defaultSystem),t.client)}</select></div></div><div class="grid2"><div class="field"><label>◆ Epic</label><select id="m-epic"><option value="">— none —</option>${state.epics.slice().sort((a,b)=>epicLabel(a).localeCompare(epicLabel(b))).map(x=>`<option value="${x.id}" ${(t.epicId||(!existing&&view==="epics"?activeEpicId:""))===x.id?"selected":""}>${esc(epicLabel(x))}</option>`).join("")}</select></div><div class="field"><label>Wave / phase within the epic</label><input id="m-wave" list="dl-wave" value="${esc(t.wave)||""}" placeholder="e.g. Wave 2, Sync to backends"><datalist id="dl-wave">${distinctVals("wave").map(v=>`<option value="${esc(v)}">`).join("")}</datalist></div></div></div>
-    <div class="mg"><div class="mg-h">When</div><div class="grid3"><div class="field"><label>Status</label><select id="m-status">${Object.entries(STATUS).map(([k,v])=>`<option value="${k}" ${k===t.status?"selected":""}>${v.label}</option>`).join("")}</select></div><div class="field"><label>Received date</label><input type="date" id="m-rec" value="${t.receivedDate||todayStr()}"></div><div class="field"><label>Due date</label><input type="date" id="m-due" value="${t.dueDate||""}"></div></div></div>
+    <div class="mg"><div class="mg-h">When</div><div class="grid3"><div class="field"><label>Status</label><select id="m-status">${Object.entries(STATUS).map(([k,v])=>`<option value="${k}" ${k===t.status?"selected":""}>${v.label}</option>`).join("")}</select></div><div class="field"><label>Received date</label><input type="date" id="m-rec" value="${existing?t.receivedDate||"":todayStr()}"></div><div class="field"><label>Due date</label><input type="date" id="m-due" value="${t.dueDate||""}"></div></div></div>
     <div class="mg"><div class="mg-h">Who</div><div class="grid3"><div class="field"><label>Requestor / who asked</label><input id="m-req" list="dl-req" value="${esc(t.requestor)||""}" placeholder="Name / team"><datalist id="dl-req">${distinctVals("requestor").map(v=>`<option value="${esc(v)}">`).join("")}</datalist></div><div class="field"><label>⏳ Waiting on (blocked by)</label><input id="m-wait" list="dl-wait" value="${esc((t.waiting&&t.waiting.on)||"")}" placeholder="blank = not blocked"><datalist id="dl-wait">${WAIT_OPTIONS.map(x=>`<option value="${x}">`).join("")}</datalist></div><div class="field"><label>Waiting since</label><input type="date" id="m-waitsince" value="${(t.waiting&&t.waiting.since)||""}"></div></div><div class="field"><label>👷 Built by <span class="faint" style="font-weight:400;text-transform:none;letter-spacing:0">— someone in your team; none ticked = you</span></label><div id="m-build"></div></div></div>
     <details class="mg mg-more"${t.project||t.theme?" open":""}><summary class="mg-h">More — project and theme${t.project||t.theme?` <span class="faint">${esc([t.project,t.theme].filter(Boolean).join(" · "))}</span>`:""}</summary><div class="grid2"><div class="field"><label>Project (initiative)</label><input id="m-proj" list="dl-proj" value="${esc(t.project)||""}" placeholder="e.g. Sailpoint integration"><datalist id="dl-proj">${distinctVals("project").map(v=>`<option value="${esc(v)}">`).join("")}</datalist></div><div class="field"><label>Theme (functional area)</label><input id="m-theme" list="dl-theme" value="${esc(t.theme)||""}" placeholder="e.g. Travel, TRem, Payroll"><datalist id="dl-theme">${distinctVals("theme").map(v=>`<option value="${esc(v)}">`).join("")}</datalist></div></div></details>
     <div class="modal-foot"><button id="m-cancel" class="ghost">Cancel</button><button id="m-save" class="primary">${existing?"Save changes":"Create demand"}</button></div></div></div>`;
@@ -930,7 +944,7 @@ function openTaskModal(existing){
     /* a delivered or closed demand moving back: save the rest, then ask why, as the status buttons do */
     const back=existing&&needsComeback(existing,data.status)?data.status:null;if(back)data.status=existing.status;
     if(existing){if(existing.status!==data.status)logTimeline(existing,"status",existing.status,data.status);Object.assign(existing,data);setBuilders(existing,bsel);touch(existing);}
-    else{const nt={id:uid(),...data,builders:[...new Set(bsel)],goliveTarget:"",nextAction:{date:"",note:""},notes:"",timeline:[],subtasks:[],objects:[],transports:[],tocs:[],comments:[],reference:[],createdAt:Date.now(),updatedAt:Date.now()};
+    else{const nt={id:uid(),...data,builders:[...new Set(bsel)],goliveTarget:"",nextAction:{date:"",note:""},notes:"",timeline:[],subtasks:[],objects:[],transports:[],tocs:[],comments:[],reference:[],lessons:[],estimate:0,createdAt:Date.now(),updatedAt:Date.now()};
       logTimeline(nt,"status","",data.status);state.tasks.push(nt);activeId=nt.id;markDirty();}
     close();renderApp();if(back)openComeback(existing,back,()=>renderApp(),()=>renderApp());};
 }

@@ -43,7 +43,37 @@ document.addEventListener("input",e=>{const el=e.target;
 },true);
 document.addEventListener("change",e=>{pendingEdit.delete(e.target);},true);
 function commitEdit(el){if(!pendingEdit.delete(el)||!el.isConnected)return;el.dispatchEvent(new Event("change"));}
-function flushEdits(){[...pendingEdit].forEach(commitEdit);}
+function flushEdits(){[...pendingEdit].forEach(commitEdit);[...heldDates].forEach(el=>commitDate(el));if(editInline.cur)editInline.cur();}
+
+/* ---------- typing a date ----------
+   A date field reports a change on every key that makes a valid date: typing 15.09.2027 passes through
+   "15 January", "year 0002", "year 0020"… Many fields redraw the page on a change, so the first key stored a
+   wrong date and the field was gone before the second. While a date is being typed its changes are held back and
+   one is sent when you leave the field or press Enter; picking from the calendar works as before. */
+const heldDates=new Set(),isDateEl=el=>!!el&&el.tagName==="INPUT"&&el.type==="date";
+document.addEventListener("keydown",e=>{const el=e.target;if(!isDateEl(el)||e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.key==="Enter")commitDate(el);
+  else if(!el._typing&&(/^\d$/.test(e.key)||["Backspace","Delete","ArrowUp","ArrowDown"].includes(e.key))){el._typing=true;el._was=el.value;}},true);
+document.addEventListener("change",e=>{const el=e.target;if(!isDateEl(el)||!el._typing)return;e.stopImmediatePropagation();heldDates.add(el);},true);
+/* clicking elsewhere stores it on the way down. If that redraws the page, the button under the mouse is a new
+   one and the browser drops the click — so it is handed to the same button in its new form */
+document.addEventListener("pointerdown",e=>{const hs=[...heldDates].filter(el=>el!==e.target);if(!hs.length)return;
+  const t=e.target.closest("button,a,select,input,textarea,.tcard,.tab")||e.target,was=[t.tagName,t.className,t.textContent].join();
+  hs.forEach(el=>commitDate(el));if(t.isConnected)return;
+  document.addEventListener("pointerup",u=>setTimeout(()=>{const n=document.elementFromPoint(u.clientX,u.clientY),m=n&&(n.closest(t.tagName)||n);
+    if(!m||[m.tagName,m.className,m.textContent].join()!==was)return;if(/^(INPUT|SELECT|TEXTAREA)$/.test(m.tagName))m.focus();else m.click();},0),{once:true,capture:true});},true);
+document.addEventListener("focusout",e=>{if(isDateEl(e.target))commitDate(e.target,e.relatedTarget);},true);
+/* what a typed date means: "27" is 2027; a half-typed one or an impossible year is put back as it was */
+function typedDate(v,was,half){if(half)return was;if(!v)return "";const y=+v.split("-")[0];
+  if(y<100)return (2000+y)+v.slice(v.indexOf("-"));return y>=1900&&y<2200?v:was;}
+function commitDate(el,next){if(!el._typing)return;el._typing=false;const held=heldDates.delete(el),was=el._was,half=!!(el.validity&&el.validity.badInput);
+  if(half&&!was&&!held)return;
+  const v=typedDate(el.value,was,half),back=half||(v===was&&v!==el.value);if(v!==el.value||half)el.value=v;
+  if(back)toast(v?"That wasn't a full date — put back as it was":"That wasn't a full date — left empty",true);
+  if(v===was)return;
+  el.dispatchEvent(new Event("change",{bubbles:true}));
+  /* the page may have been redrawn: carry on in the field you were going to */
+  if(next&&next.id)setTimeout(()=>{if(!next.isConnected){const n=document.getElementById(next.id);if(n)n.focus();}},0);}
 
 /* ---------- one copy at a time ----------
    Two open copies share one backup and one data file, and whichever writes last
@@ -69,7 +99,7 @@ try{peerBc=new BroadcastChannel("demanddesk");peerBc.onmessage=ev=>onPeerMsg(ev.
 window.addEventListener("storage",e=>{if(e.key===PRESENCE_KEY&&e.newValue){try{onPeerMsg(JSON.parse(e.newValue));}catch(x){}}});
 announce("hello");
 setInterval(()=>{announce("ping");
-  const cut=Date.now()-40000;let gone=false;peers.forEach((ts,id)=>{if(ts<cut){peers.delete(id);gone=true;}});
+  const cut=Date.now()-150000;   /* a hidden tab may only get to ping once a minute */let gone=false;peers.forEach((ts,id)=>{if(ts<cut){peers.delete(id);gone=true;}});
   if(gone)drawPeerWarn();},15000);
 window.addEventListener("pagehide",()=>announce("bye"));
 
@@ -181,7 +211,7 @@ async function boot(){
     let hadFile=false;try{hadFile=useIdb?!!(await idbGet("hadfile")):!!localStorage.getItem(LS_HANDLE_HINT);}catch(e){}
     if(res&&hadFile)toast("Loaded from local backup");
   }
-  await restoreHandle();
+  await restoreHandle();resumeUnsaved();
   await restoreImgDir();
   notesRestore();
 }

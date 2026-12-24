@@ -86,6 +86,7 @@ function openRunSheet(tasks,label,defTarget){
     const mk=root.querySelector("#rs-mark");if(mk)mk.onclick=async()=>{
       const v=await askText(`Basis imported all ${d.todo.length} item(s) into ${target}?`,{label:"Date of the import",type:"date",value:todayStr(),ok:"Record"});if(v===null)return;
       const dt=v.trim();if(!/^\d{4}-\d{2}-\d{2}$/.test(dt)){toast("Use the YYYY-MM-DD format",true);return;}
+      if(dt>todayStr()){toast("That day hasn't happened yet",true);return;}
       const touched=new Set();d.todo.forEach(r=>{(r.toc||r.tr).syncs.push({system:target,date:dt});if(!r.toc)syncReleases(r.tr,target,dt);touched.add(r.t);});
       touched.forEach(t=>touch(t));draw();toast(`Recorded ${d.todo.length} import(s) into ${target} on ${dt}`);};
   };

@@ -147,7 +147,7 @@ function efGuessAct(key,date){if(String(key).startsWith("b:"))return (EF_BUCKETS
 const efActList=k=>String(k).startsWith("j:")?EF_ORD:String(k).startsWith("b:")?EF_ORD.slice(6):String(k).startsWith("e:")?["Meetings & admin",...EF_DEMAND_ACTS]:EF_DEMAND_ACTS;
 function efTaskOptions(sel){const o=t=>`<option value="${t.id}" ${t.id===sel?"selected":""}>${esc(t.demandId?t.demandId+" — "+t.title:t.title)}</option>`;
   const live=state.tasks.filter(t=>t.status!=="closed"),old=state.tasks.filter(t=>t.status==="closed");
-  return `${live.length?`<optgroup label="Demands">${live.map(o).join("")}</optgroup>`:""}${(()=>{const eps=state.epics.filter(e=>e.status!=="closed"||"e:"+e.id===sel);return eps.length?`<optgroup label="Epics — epic-level work (calls, planning)">${eps.map(e=>`<option value="e:${e.id}" ${"e:"+e.id===sel?"selected":""}>◆ ${esc(e.code?e.code+" — "+e.name:e.name)}</option>`).join("")}</optgroup>`:"";})()}${(()=>{const js=state.jobs.filter(j=>jobOpen(j)||"j:"+j.id===sel);return js.length?`<optgroup label="Tasks — not demands">${js.map(j=>`<option value="j:${j.id}" ${"j:"+j.id===sel?"selected":""}>☐ ${esc(j.title)}</option>`).join("")}</optgroup>`:"";})()}<optgroup label="Not a demand">${Object.entries(EF_BUCKETS).map(([k,v])=>`<option value="b:${k}" ${"b:"+k===sel?"selected":""}>${v.l}</option>`).join("")}</optgroup>${old.length?`<optgroup label="Closed demands">${old.map(o).join("")}</optgroup>`:""}`;}
+  return `${sel&&!efKeyValid(sel)?`<option value="${esc(sel)}" selected>${esc(efName(sel))}</option>`:""}${live.length?`<optgroup label="Demands">${live.map(o).join("")}</optgroup>`:""}${(()=>{const eps=state.epics.filter(e=>e.status!=="closed"||"e:"+e.id===sel);return eps.length?`<optgroup label="Epics — epic-level work (calls, planning)">${eps.map(e=>`<option value="e:${e.id}" ${"e:"+e.id===sel?"selected":""}>◆ ${esc(e.code?e.code+" — "+e.name:e.name)}</option>`).join("")}</optgroup>`:"";})()}${(()=>{const js=state.jobs.filter(j=>jobOpen(j)||"j:"+j.id===sel);return js.length?`<optgroup label="Tasks — not demands">${js.map(j=>`<option value="j:${j.id}" ${"j:"+j.id===sel?"selected":""}>☐ ${esc(j.title)}</option>`).join("")}</optgroup>`:"";})()}<optgroup label="Not a demand">${Object.entries(EF_BUCKETS).map(([k,v])=>`<option value="b:${k}" ${"b:"+k===sel?"selected":""}>${v.l}</option>`).join("")}</optgroup>${old.length?`<optgroup label="Closed demands">${old.map(o).join("")}</optgroup>`:""}`;}
 function efLastKey(){const k=viewPref("ef.last","");if(efKeyValid(k))return k;const t=state.tasks.find(x=>["open","progress","bug"].includes(x.status));return t?t.id:"b:mtg";}
 function efMountComposer(host,o,done){
   const st={key:o.key,date:o.date||todayStr(),hs:o.hours!=null?String(o.hours):"",act:o.act||efGuessAct(o.key,o.date||todayStr()),note:o.note||"",sub:o.sub||""};
@@ -203,11 +203,11 @@ function efMountComposer(host,o,done){
   draw();}
 let efFlashId=null;
 function openLogTime(o={}){const root=document.getElementById("modalRoot");
-  let key=o.key;if(!efKeyValid(key))key=view==="demands"&&activeTask()?activeId:view==="epics"&&activeEpic()?"e:"+activeEpicId:view==="jobs"&&activeJob()?"j:"+activeJobId:efLastKey();
+  let key=o.key;if(!efKeyValid(key)&&!(o.editId&&key))key=view==="demands"&&activeTask()?activeId:view==="epics"&&activeEpic()?"e:"+activeEpicId:view==="jobs"&&activeJob()?"j:"+activeJobId:efLastKey();
   root.innerHTML=`<div class="modal-bg"><div class="modal efx ef-modal"><h2>${o.editId?"✎ Edit time entry":"⏱ Log time"}</h2><div id="efMq"></div></div></div>`;
-  const bg=root.querySelector(".modal-bg"),close=()=>{root.innerHTML="";};
-  bg.onclick=e=>{if(e.target===bg)close();};
-  efMountComposer(root.querySelector("#efMq"),{...o,key,modal:true,onCancel:close},e=>{close();efAfterLog(e,!!o.editId);});
+  const bg=root.querySelector(".modal-bg"),close=()=>{root.innerHTML="";},skip=()=>{close();if(o.onSkip)o.onSkip();};
+  bg.onclick=e=>{if(e.target===bg)skip();};
+  efMountComposer(root.querySelector("#efMq"),{...o,key,modal:true,onCancel:skip},e=>{close();efAfterLog(e,!!o.editId);});
   setTimeout(()=>{const h=root.querySelector('[data-f="hours"]');if(h)h.focus();},40);}
 function efAfterLog(e,edited){setViewPref("ef.last",efKey(e));efFlashId=e.id;
   toast(`${edited?"Updated":"Logged"} ${efFh(e.hours)} h · ${efName(efKey(e))} · ${e.activity}`);renderApp();efTimerUI();
@@ -221,11 +221,19 @@ const efEdit=e=>openLogTime({key:efKey(e),date:e.date,hours:e.hours,act:e.activi
 /* ---------- a running timer (kept in this browser, not the data file) ---------- */
 const EF_TIMER_KEY="demanddesk.timer";
 function efTimer(){try{const v=JSON.parse(localStorage.getItem(EF_TIMER_KEY)||"null");return v&&v.key&&v.start?v:null;}catch(e){return null;}}
-function efTimerStart(key){try{localStorage.setItem(EF_TIMER_KEY,JSON.stringify({key,start:Date.now()}));}catch(e){}efTimerUI();toast(`Timer running on ${efName(key)} — click ⏱ in the title bar to stop and log it`);}
-function efTimerStop(){const tm=efTimer();if(!tm)return;try{localStorage.removeItem(EF_TIMER_KEY);}catch(e){}efTimerUI();
+const efTimerSet=v=>{try{if(v)localStorage.setItem(EF_TIMER_KEY,JSON.stringify(v));else localStorage.removeItem(EF_TIMER_KEY);}catch(e){}efTimerUI();};
+/* one timer at a time: starting another stops the first and offers its hours for logging — they used to vanish */
+function efTimerStart(key){const old=efTimer();if(old&&old.key===key){toast(`The timer is already running on ${efName(key)}`);return;}
+  efTimerSet({key,start:Date.now()});
+  toast(old?`Timer now on ${efName(key)} — log the time on ${efName(old.key)} first`:`Timer running on ${efName(key)} — click ⏱ in the title bar to stop and log it`);
+  if(old)efTimerLog(old);}
+function efTimerStop(){const tm=efTimer();if(!tm)return;efTimerSet(null);efTimerLog(tm);}
+function efTimerLog(tm){
   const h=Math.max(.25,Math.round((Date.now()-tm.start)/36e5*4)/4),ok=efKeyValid(tm.key);
   if(h>12)toast(`The timer ran for ${efFh(h)} h — put in the hours you actually worked`,true);
-  openLogTime({key:ok?tm.key:undefined,hours:h>12?"":h,date:isoTs(tm.start)});}
+  openLogTime({key:ok?tm.key:undefined,hours:h>12?"":h,date:isoTs(tm.start),
+    /* closed without logging: the time isn't gone until the toast is */
+    onSkip:()=>efToastUndo(`${efFh(h)} h on ${efName(tm.key)} not logged`,()=>{if(efTimer())efTimerLog(tm);else efTimerSet(tm);})});}
 function efTimerUI(){const tm=efTimer(),b=document.getElementById("btnLog"),sb=document.getElementById("sbEffort");
   if(b){let txt="⏱ Log time";if(tm){const s=Math.max(0,Math.floor((Date.now()-tm.start)/1000));txt=`<span class="ef-rec"></span>${esc(efName(tm.key))} · ${Math.floor(s/3600)}:${p2(Math.floor(s/60)%60)}:${p2(s%60)} ■`;}
     if(b._t!==txt){b._t=txt;b.innerHTML=txt;}b.title=tm?"Timer running — click to stop it and log the hours":"Log time (T)";b.classList.toggle("ef-on",!!tm);}

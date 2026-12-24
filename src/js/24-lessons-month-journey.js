@@ -79,7 +79,7 @@ function renderMonth(){const host=document.getElementById("detail"),t=todayStr()
   const strip=[];for(let y=y1;y>=y0;y--)strip.push(`<div class="mo-yr"><span class="mono">${y}</span>${Array.from({length:12},(_,i)=>{const m=y+"-"+p2(i+1),n=cnt.get(m)||0,fut=m>t.slice(0,7);
     return `<button class="mo-m ${m===ym?"on":""}" data-ym="${m}" ${fut?"disabled":""} title="${monLabel(m)}${n?" · "+n+" thing"+(n===1?"":"s"):""}"><i style="width:${n?Math.round(4+Math.sqrt(n/mx)*12):3}px;height:${n?Math.round(4+Math.sqrt(n/mx)*12):3}px;opacity:${n?1:.35}"></i><span>${efFmt(m+"-01",{month:"short"})}</span></button>`;}).join("")}</div>`);
   const kc=new Map();inM.forEach(e=>kc.set(e.k,(kc.get(e.k)||0)+1));
-  const rec=inM.filter(e=>e.o===0).length,del=inM.filter(e=>e.del).length,hrs=inM.filter(e=>e.k==="effort").reduce((a,e)=>a+e.h2,0);
+  const rec=inM.filter(e=>e.k==="demand"&&e.o===0).length,del=inM.filter(e=>e.k==="demand"&&e.del).length,hrs=inM.filter(e=>e.k==="effort").reduce((a,e)=>a+e.h2,0);
   const days=[...new Set(shown.map(e=>e.d))].sort();
   host.innerHTML=`<div class="efx ef-ws mo">
     <div class="ef-wsh"><div><div class="ef-l1">▦ Browse by month</div><h1>${monLabel(ym)}</h1></div>

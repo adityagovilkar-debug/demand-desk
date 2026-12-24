@@ -149,8 +149,9 @@ is applied before the first paint, with no flash.
   `.json` data file (e.g. a OneDrive or Documents folder).
 - After that, Save writes straight back to that file.
 - **Auto-save** — once a file is connected, the app also writes to it
-  automatically ~30 seconds after your last change (header shows
-  "✓ Auto-saved"). No more forgetting Ctrl+S. Toggle it in the **⋯ menu**;
+  automatically within ~30 seconds of a change, however long you keep working (header shows
+  "✓ Auto-saved"). Close the window before that and the app remembers: next time it opens as
+  *Unsaved* and writes the changes as soon as the file is connected. No more forgetting Ctrl+S. Toggle it in the **⋯ menu**;
   the defensive save guard still applies (a suspicious or suddenly-empty
   state is never auto-written).
 - **📂 Open** reconnects to an existing `.json` file — do this each time you
@@ -258,6 +259,10 @@ Click any item to jump straight to it.
   Long text boxes (notes, journal, meeting notes, descriptions) now also commit
   after about a second's pause in typing, so the backup and auto-save include
   them. `Ctrl+S` and closing the window commit whatever field you're still in.
+- **Typing a date** — the date is stored when you leave the field or press Enter, not on
+  every key. A two-digit year means 20xx; a half-typed date goes back to what it was.
+- **⋯ → Import** opens a file as a copy: the file you had linked is left alone and let go,
+  and 💾 Save asks where the imported data goes.
 - **"⚠ File changed on disk"** — the app remembers the data file's timestamp from
   its own last save. If the file changed since (another tab, another PC through
   OneDrive, a copy restored over it), auto-save **pauses** instead of overwriting
@@ -266,7 +271,7 @@ Click any item to jump straight to it.
   the file** with what's on screen.
 - **Open in two tabs? You're warned** — a red banner appears in both copies when
   Demand Desk is open more than once, since both write to the same file and
-  backup. It clears within about 40 seconds of closing the other copy.
+  backup. It clears when the other copy closes (or within about 2½ minutes if that one crashed).
 - **Saves never overlap** — an auto-save and a `Ctrl+S` queue one behind the
   other, and anything you change *while* a save is writing stays marked unsaved
   and goes out with the next save.

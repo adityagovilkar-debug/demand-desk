@@ -18,12 +18,17 @@ async function ensureImgDir(interactive){
     if(p==="granted"){imagesDir=imgDirSaved;return imagesDir;}
   }catch(e){}}
   if(interactive&&window.showDirectoryPicker){
-    try{imagesDir=await showDirectoryPicker({mode:"readwrite"});imgDirSaved=imagesDir;
-      if(useIdb)idbSet("imgdir",imagesDir).catch(()=>{});
-      toast("Images folder connected");return imagesDir;
-    }catch(e){if(e.name!=="AbortError")toast("Couldn't open folder: "+e.message,true);}
+    return pickImgDir();
   }
   return null;
+}
+/* the folder you had stays until another one is really chosen */
+async function pickImgDir(){
+  try{const h=await window.showDirectoryPicker({mode:"readwrite"});
+    Object.values(imgUrlCache).forEach(u=>URL.revokeObjectURL(u));imgUrlCache={};
+    imagesDir=imgDirSaved=h;if(useIdb)idbSet("imgdir",h).catch(()=>{});
+    toast("Images folder connected");return h;
+  }catch(e){if(e.name!=="AbortError")toast("Couldn't open folder: "+e.message,true);return null;}
 }
 async function forgetImgDir(){imagesDir=null;imgDirSaved=null;if(useIdb)await idbDel("imgdir");Object.values(imgUrlCache).forEach(u=>URL.revokeObjectURL(u));imgUrlCache={};}
 function imagesFor(kind,id){return state.images.filter(im=>im.links.some(l=>l.kind===kind&&l.id===id));}
@@ -59,12 +64,16 @@ function pasteTarget(){
   if(view==="playbook"&&activePlay())return{kind:"playbook",id:activePlay().id};
   return null;
 }
+/* Excel (and Word) copy a picture of the cells along with their text. In a field you want the text — it used to
+   be swallowed and saved as a screenshot. */
+function pasteIsText(el,items){return !!el&&(el.tagName==="TEXTAREA"||el.tagName==="INPUT"||el.isContentEditable)&&items.some(x=>x.type==="text/plain");}
 document.addEventListener("paste",async e=>{
   if(screenLocked||pendingEncrypted)return;
   const items=[...(e.clipboardData&&e.clipboardData.items||[])];
   const it=items.find(x=>x.type&&x.type.startsWith("image/"));
-  if(!it)return;
+  if(!it||pasteIsText(document.activeElement,items))return;
   e.preventDefault();
+  if(document.querySelector("#modalRoot .modal-bg")){toast("Close this dialog first, then paste the image where it belongs",true);return;}
   const tgt=pasteTarget();
   if(!tgt){toast("Open a demand, meeting or journal entry, then paste to attach the image",true);return;}
   const blob=it.getAsFile();if(!blob)return;
@@ -132,7 +141,7 @@ async function openImgFolderPicker(kind,id,cb){
     ${files.length?`<div class="picklist">${files.map(f=>{
       const rec=state.images.find(x=>x.file===f);
       const linked=rec&&rec.links.some(l=>l.kind===kind&&l.id===id);
-      return `<label class="pickrow"><input type="checkbox" data-f="${esc(f)}" ${linked?"checked":""} style="width:auto"><div><div class="mono" style="font-size:12px">${esc(f)}</div><div class="faint" style="font-size:11px">${rec?(rec.label||"registered")+(rec.expiry?" · exp "+rec.expiry:""):"not registered yet"}</div></div></label>`;}).join("")}</div>`
+      return `<label class="pickrow"><input type="checkbox" data-f="${esc(f)}" ${linked?"checked":""} style="width:auto"><div><div class="mono" style="font-size:12px">${esc(f)}</div><div class="faint" style="font-size:11px">${rec?esc(rec.label||"registered")+(rec.expiry?" · exp "+rec.expiry:""):"not registered yet"}</div></div></label>`;}).join("")}</div>`
     :`<p class="faint">No image files in the folder yet.</p>`}
     <div class="modal-foot"><button id="m-close" class="primary">Done</button></div></div></div>`;
   const close=()=>{root.innerHTML="";cb&&cb();};

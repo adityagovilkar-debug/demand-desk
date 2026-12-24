@@ -121,7 +121,8 @@ function rcDemand(t){const L=[],ep=epicById(t.epicId),hrs=efSum(efFor(t.id));
   const tl=(t.timeline||[]).slice().sort((a,b)=>a.ts-b.ts);if(tl.length)L.push("## History","",...tl.map(e=>`- ${isoTs(e.ts)} ${e.type==="status"?"→ "+(STATUS[e.to]||{label:e.to}).label:e.note||""}`),"");
   return L.join("\n");}
 /* every file of the copy as {path: text}; secrets (vault, secret references) are left out */
-function rcFiles(){const F={},put=(p,t)=>{F[p]=t;},years=new Set();
+/* two things with the same name in the same year each get a file ("… (2).md") — Windows ignores case */
+function rcFiles(){const F={},used=new Set(),put=(p,t)=>{let k=p;for(let n=2;used.has(k.toLowerCase());n++)k=p.replace(/\.md$/,` (${n}).md`);used.add(k.toLowerCase());F[k]=t;},years=new Set();
   state.tasks.forEach(t=>{const y=rcYear(t.receivedDate||isoTs(t.createdAt));years.add(y);put(`${y}/Demands/${rcName((t.demandId?t.demandId+" ":"")+t.title)}.md`,rcDemand(t));});
   const jm=new Map();state.journal.forEach(j=>{const k=j.date.slice(0,7);if(!jm.has(k))jm.set(k,[]);jm.get(k).push(j);});
   jm.forEach((js,k)=>{years.add(k.slice(0,4));put(`${k.slice(0,4)}/Journal/${k}.md`,[`# Journal — ${k}`,"",...js.sort((a,b)=>a.date.localeCompare(b.date)).flatMap(j=>[`## ${j.date}${j.title?" — "+j.title:""}`,"",j.body||"",""])].join("\n"));});
@@ -137,7 +138,7 @@ function rcFiles(){const F={},put=(p,t)=>{F[p]=t;},years=new Set();
     if(wins.length||les.length)put(`${y}/Wins and lessons.md`,[`# Wins and lessons — ${y}`,"",...wins.map(w=>`- ${w.date} ${WIN_KINDS[w.kind].l}: ${w.text}`),"",...les.map(({t,l})=>`- ${l.date} lesson on ${demandLabel(t)}: ${l.text}`)].join("\n"));});
   state.epics.forEach(e=>put(`Epics/${rcName((e.code?e.code+" ":"")+e.name)}.md`,[`# ${epicLabel(e)}`,"",e.description||"","","## Story","",...e.log.slice().sort((a,b)=>(a.date||"").localeCompare(b.date||"")).map(x=>`- ${x.date} ${EPIC_LOG[x.kind].label}: ${x.text}`)].join("\n")));
   state.playbook.forEach(p=>put(`Playbook/${rcName(p.title)}.md`,[`# ${p.title}`,"",p.body||"",...(p.steps||[]).map((s,i)=>`${i+1}. ${s.text}`),...(p.people||[]).map(x=>`- ${x.name} — ${x.role} ${x.contact}`)].join("\n")));
-  (state.sheets||[]).forEach(sh=>put(`${rcYear(sh.added)}/Excel rows/${rcName(sh.name)}.md`,[`# ${sh.name}`,"",...(sh.headers.length?["| "+sh.headers.join(" | ")+" |","|"+sh.headers.map(()=>"---").join("|")+"|"]:[]),...sh.rows.map(r=>"| "+r.map(c=>c.replace(/\|/g,"/").replace(/\n/g," ")).join(" | ")+" |")].join("\n")));
+  (state.sheets||[]).forEach(sh=>put(`${rcYear(sh.added)}/Excel rows/${rcName(sh.name)}.md`,[`# ${sh.name}`,"",...(sh.headers.length?["| "+sh.headers.map(h=>mdCell(h)).join(" | ")+" |","|"+sh.headers.map(()=>"---").join("|")+"|"]:[]),...sh.rows.map(r=>"| "+r.map(c=>c.replace(/\|/g,"/").replace(/\n/g," ")).join(" | ")+" |")].join("\n")));
   const ys=[...years].sort().reverse();
   put("README.md",[`# Demand Desk — a readable copy`,"",`Written ${todayStr()} from the data file. Plain Markdown: open any file in Notepad. Passwords and secret reference entries are left out.`,"",
     ...ys.map(y=>`- **${y}** — ${Object.keys(F).filter(p=>p.startsWith(y+"/Demands/")).length} demands, ${Object.keys(F).filter(p=>p.startsWith(y+"/Meetings/")).length} meetings, ${Object.keys(F).filter(p=>p.startsWith(y+"/Tasks/")).length} tasks`),"","- **Epics**, **Playbook** — not by year"].join("\n"));

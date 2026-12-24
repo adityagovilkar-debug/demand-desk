@@ -130,6 +130,23 @@ D. **Encryption.** If the file still holds passwords or secret references withou
     folders by year, readable in Notepad even if this app is ever gone.
 26. ✓ **Excel notes** — paste rows copied from Excel into the notes (no file reading).
 
+## Review of 24 Dec 2026 — bugs fixed in v57, and what I'd do next
+
+The code was read end to end again; the fixes are in v57 (data v35). Suggestions, best first:
+
+27. **Restore points through the day.** One snapshot is kept a day, taken at the first save —
+    so going back means losing everything since that morning. Keep one every hour or two for
+    today, one a day before that, and say in the list what changed since each.
+28. **The weekly summary tells the whole week.** It leaves out Tasks you finished, wins and
+    hours logged, though all three are in the file.
+29. **A chase list.** Everyone you're waiting on — demands, tasks, epic dependencies, others'
+    action points — grouped by person or team, oldest first, with one button that copies a
+    polite reminder listing everything they owe you. *(New screen: mockup first.)*
+30. **Check my data.** A button in ⋯ that looks for things that can't be right: due before
+    received, years like 0002 (left behind by the date bug), a transport in production but
+    never released, a delivered demand with open subtasks. Each opens where you can fix it.
+31. **What's left of 23** — the Journey as a rail, the Review month chart. *(Mockup first.)*
+
 ## Suggested earlier — you passed on these (kept for reference)
 
 - **Estimates from your own history** — suggest an estimate for a new demand from

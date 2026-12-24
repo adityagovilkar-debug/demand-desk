@@ -31,7 +31,7 @@ const DEF_TIERS=[{d:"3",label:"Development",short:"DEV"},{d:"2",label:"Pre-prod 
 /* The data format this copy understands. Bump it whenever a change adds or reshapes saved data —
    an older copy then refuses to save a file written by a newer one, instead of dropping fields
    it doesn't know about. */
-const DATA_VERSION=34;
+const DATA_VERSION=35;
 let dataNewer=0;   /* the version of a loaded file that's newer than this copy (0 = fine) */
 const SELFTEST=/[?&]selftest\b/.test(location.search);   /* sandbox: nothing is read from or written to your data */
 function newerMsg(){return `This data was saved by a newer Demand Desk (data version ${dataNewer}); this copy understands up to ${DATA_VERSION}. Saving is switched off so nothing gets dropped — open the file with the newest DemandDesk.html.`;}
@@ -120,7 +120,15 @@ function safeToPersist(){return !SELFTEST&&!dataNewer&&!pendingEncrypted&&isVali
 /* editSeq counts edits, so a save only clears "dirty" if nothing changed while the file
    was being written — an edit made mid-write stays unsaved and goes out with the next save. */
 let editSeq=0;
-function markDirty(){noteContent();dirty=true;editSeq++;renderSaveState();backupLocal();scheduleAutoSave();}
+function markDirty(){noteContent();dirty=true;editSeq++;noteUnsaved(true);renderSaveState();backupLocal();scheduleAutoSave();}
+/* the screen now holds something the file doesn't, but nothing was typed (a restore): no auto-save is started */
+function markUnsaved(){dirty=true;editSeq++;noteUnsaved(true);renderSaveState();}
+/* Closing with edits that never reached the file used to come back as "Saved": they were in the browser
+   backup, so the screen was right, but the file was behind and nothing said so. This remembers it. */
+const UNSAVED_KEY="demanddesk.unsaved";
+function noteUnsaved(v){if(SELFTEST)return;try{if(v)localStorage.setItem(UNSAVED_KEY,"1");else localStorage.removeItem(UNSAVED_KEY);}catch(e){}}
+function wasUnsaved(){try{return localStorage.getItem(UNSAVED_KEY)==="1";}catch(e){return false;}}
+function resumeUnsaved(){if(SELFTEST||pendingEncrypted||dirty||!wasUnsaved()||!(fileHandle||savedHandle))return;dirty=true;renderSaveState();scheduleAutoSave();}
 function renderSaveState(){const el=document.getElementById("saveState");
   document.title=(dirty?"● ":"")+"Demand Desk — ABAP Work Tracker";
   if(!el)return;
@@ -133,8 +141,11 @@ function renderSaveState(){const el=document.getElementById("saveState");
     else st("nm","Not saved","No data file chosen yet, so your changes live only in this browser's backup. Fix: 💾 Save and pick a file.","dirty");}
   else if(fileHandle)st("live",lastSaveAuto?"Auto-saved":"Saved",`Everything is in ${fileHandle.name}.`,"saved");
   else{el.innerHTML="";el.className="savestate saved";}}
-/* ---------- auto-save (writes to the connected file ~30s after the last change) ---------- */
-function scheduleAutoSave(){clearTimeout(autoSaveTimer);if(!state.settings.autosave||!supportsFS)return;autoSaveTimer=setTimeout(autoSaveNow,30000);autoSaveDue=Date.now()+30000;}
+/* ---------- auto-save (writes to the connected file ~30s after the first unsaved change) ---------- */
+/* the clock starts at the first unsaved edit and isn't pushed back by the next one — steady work used to
+   postpone the save for as long as it lasted */
+function scheduleAutoSave(){if(!state.settings.autosave||!supportsFS){clearTimeout(autoSaveTimer);autoSaveTimer=null;return;}
+  if(autoSaveTimer)return;autoSaveTimer=setTimeout(()=>{autoSaveTimer=null;autoSaveNow();},30000);autoSaveDue=Date.now()+30000;}
 async function autoSaveNow(){
   if(!state.settings.autosave||!fileHandle||!dirty||diskConflict||pendingEncrypted||dataNewer||SELFTEST)return;
   if(!isValidState(state)||(hadContent&&contentCount()===0))return; /* silent guard — never auto-write a suspicious state; manual Save still asks */
@@ -142,17 +153,20 @@ async function autoSaveNow(){
   try{const f=await diskChanged();
     if(f){diskConflict=f;renderSaveState();toast("Your data file was changed outside this window — auto-save paused. Click the red notice to decide.",true);return;}
     await writeFile();lastSaveAuto=true;renderSaveState();maybeSnapshot();}
-  catch(e){/* e.g. permission revoked — stay dirty; manual 💾 Save will surface the error */}
+  catch(e){/* permission revoked: stay dirty, a manual 💾 Save surfaces the error. Anything else (the file briefly locked, e.g. by OneDrive) is tried again */
+    if(e&&e.name!=="NotAllowedError")scheduleAutoSave();}
 }
 /* The one place that writes the data file. Serialised, so an auto-save and a Ctrl+S
    can never interleave two writes to the same file. */
 function writeFile(){
   if(dataNewer||SELFTEST)return Promise.reject(new Error(SELFTEST?"self-test sandbox — nothing is saved":newerMsg()));
   const run=(savePromise||Promise.resolve()).catch(()=>{}).then(async()=>{
-    const seq=editSeq;
-    const w=await fileHandle.createWritable();await w.write(await serializeData());await w.close();
+    /* the file and what goes into it are taken together, first: opening another file meanwhile can't mix the two */
+    const seq=editSeq,h=fileHandle,txt=await serializeData();
+    const w=await h.createWritable();await w.write(txt);await w.close();
+    if(fileHandle!==h)return;
     await noteFileSig();lastWriteAt=Date.now();if(typeof markSaved==="function")markSaved();
-    if(editSeq===seq)dirty=false;else scheduleAutoSave();});
+    if(editSeq===seq){dirty=false;noteUnsaved(false);clearTimeout(autoSaveTimer);autoSaveTimer=null;}else scheduleAutoSave();});
   savePromise=run;
   return run.finally(()=>{if(savePromise===run)savePromise=null;});
 }
@@ -182,7 +196,7 @@ function resolveDiskConflict(f){
     try{await snapshotNow("before reloading "+fileHandle.name);
       const cur=await fileHandle.getFile();
       if(!await loadFromText(await cur.text(),fileHandle.name))return;
-      diskConflict=null;dirty=false;await noteFileSig();backupLocal();renderApp();toast("Loaded the newer file from disk");}
+      diskConflict=null;dirty=false;noteUnsaved(false);await noteFileSig();backupLocal();renderApp();toast("Loaded the newer file from disk");}
     catch(e){toast("Couldn't load it: "+e.message,true);}};
   root.querySelector("#dc-keep").onclick=async()=>{close();diskConflict=null;await noteFileSig();saveFile();};
 }
@@ -427,7 +441,7 @@ const PLAY_KINDS={
 };
 function normPlay(p){return{id:p.id||uid(),kind:PLAY_KINDS[p.kind]?p.kind:"process",title:p.title||"(untitled)",category:p.category||"",body:p.body||"",pinned:!!p.pinned,
   steps:(p.steps||[]).map(s=>({id:s.id||uid(),text:s.text||""})),
-  due:p.due||"",recur:["annual","quarterly","monthly","once"].includes(p.recur)?p.recur:"annual",lastDone:p.lastDone||null,
+  due:p.due||"",dueDay:Math.min(31,Math.max(0,+p.dueDay||0)),recur:["annual","quarterly","monthly","once"].includes(p.recur)?p.recur:"annual",lastDone:p.lastDone||null,
   from:p.from||"",to:p.to||"",systems:(p.systems||[]).slice(),
   people:(p.people||[]).map(x=>({id:x.id||uid(),name:x.name||"",role:x.role||"",contact:x.contact||""})),
   fromTaskId:p.fromTaskId||"",fromLessonId:p.fromLessonId||"",fromDate:p.fromDate||"",
@@ -438,11 +452,10 @@ function advanceRecurring(p){
   p.lastDone=Date.now();
   if(!p.due)return;
   if(p.recur==="once"){p.due="";return;}
-  const d=new Date(p.due+"T00:00:00"),day=d.getDate();
-  if(p.recur==="annual")d.setFullYear(d.getFullYear()+1);
-  else if(p.recur==="quarterly")d.setMonth(d.getMonth()+3);
-  else d.setMonth(d.getMonth()+1);
-  if(d.getDate()!==day)d.setDate(0); /* month overflow (e.g. Jan 31 + 1mo) → clamp to month end */
+  /* the day you chose is kept (v35): the 31st goes to 28 Feb and then back to 31 Mar, not on to 28 Mar */
+  const d=new Date(p.due+"T00:00:00"),day=Math.max(d.getDate(),p.dueDay||0);p.dueDay=day;d.setDate(1);
+  d.setMonth(d.getMonth()+(p.recur==="annual"?12:p.recur==="quarterly"?3:1));
+  d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));
   p.due=isoD(d);
 }
 function normToc(x){return{id:x.id||uid(),number:x.number||"",desc:x.desc||"",syncs:(x.syncs||[]).map(s=>({system:s.system||"",date:s.date||""})),notes:x.notes||""};}
@@ -520,7 +533,7 @@ async function loadFromText(txt,labelName){
       if(!dec||!Array.isArray(dec.tasks))throw new Error(NOT_DD);
       state=migrate(dec);masterPassword=pw;break;}
   }else{if(!Array.isArray(parsed.tasks))throw new Error(NOT_DD);state=migrate(parsed);masterPassword=null;}
-  pendingEncrypted=null;
+  pendingEncrypted=null;editSeq++;   /* anything worked out from the old data is stale */
   return true;
 }
 const UNSAVED_MSG="You have changes that haven't reached your data file yet.\n\nOpening a different file replaces what's on screen (a copy is kept first — ⋯ → Restore a daily snapshot). Continue?";
@@ -529,8 +542,9 @@ async function openFile(){if(!supportsFS)return importViaInput();
   try{const[h]=await window.showOpenFilePicker({types:[{description:"Demand Desk data",accept:{"application/json":[".json"]}}]});
     const f=await h.getFile();const txt=await f.text();
     if(dirty)await snapshotNow("before opening "+h.name);
+    if(savePromise)await savePromise.catch(()=>{});   /* let a save to the old file finish first */
     if(!await loadFromText(txt,h.name))return;
-    fileHandle=h;diskConflict=null;dirty=false;setFileLabel(h.name);await noteFileSig();rememberHandle();resetActive();backupLocal();renderApp();toast("Opened "+h.name);
+    fileHandle=h;diskConflict=null;dirty=false;noteUnsaved(false);setFileLabel(h.name);await noteFileSig();rememberHandle();resetActive();backupLocal();renderApp();toast("Opened "+h.name);
   }catch(e){if(e.name!=="AbortError")toast("Couldn't open: "+e.message,true);}}
 async function saveGuardOk(action){
   if(SELFTEST){toast("Self-test sandbox — nothing is saved",true);return false;}
@@ -556,7 +570,16 @@ async function exportDownload(){if(!await saveGuardOk("download"))return;const b
   renderSaveState();maybeSnapshot();toast("Downloaded data file"+(isEncrypted()?" 🔒":""));}
 async function importViaInput(){flushEdits();if(dirty&&!await askOk(UNSAVED_MSG,{title:"Open another file?",ok:"Open"}))return;
   const i=document.createElement("input");i.type="file";i.accept=".json,application/json";
-  i.onchange=()=>{const f=i.files[0];if(!f)return;const r=new FileReader();r.onload=async()=>{try{if(dirty)await snapshotNow("before importing "+f.name);if(!await loadFromText(r.result,f.name))return;dirty=false;resetActive();backupLocal();renderApp();toast("Imported "+f.name);}catch(e){toast("Bad file: "+e.message,true);}};r.readAsText(f);};i.click();}
+  i.onchange=()=>{const f=i.files[0];if(!f)return;const r=new FileReader();r.onload=async()=>{try{if(dirty)await snapshotNow("before importing "+f.name);if(savePromise)await savePromise.catch(()=>{});
+      if(!await loadFromText(r.result,f.name))return;await importedData(f.name);}catch(e){toast("Bad file: "+e.message,true);}};r.readAsText(f);};i.click();}
+
+/* An imported file comes in as a copy the browser can't write back to. The file that was linked before is let
+   go: it used to stay linked, so the next auto-save wrote the imported data over it. */
+async function importedData(name){
+  resetActive();
+  if(!supportsFS){dirty=false;backupLocal();renderApp();toast("Imported "+name);return;}
+  const had=fileHandle||savedHandle;fileHandle=null;fileSig=null;diskConflict=null;setFileLabel("");if(had)await forgetHandle();
+  markDirty();renderApp();toast(`Imported ${name} — ${had?`${had.name||"the file you had open"} is untouched and no longer linked; `:""}💾 Save picks the file it goes to`);}
 
 /* password prompt — returns Promise<string|null> */
 function promptPassword(title,confirm){

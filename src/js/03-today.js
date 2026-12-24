@@ -110,7 +110,7 @@ function renderToday(){
   if(!cards.length)html+=`<div class="dashcard" style="max-width:440px"><h3>✓ All clear</h3><div class="dash-empty">Nothing overdue, no bugs, nothing waiting. Nice.</div></div>`;
   else html+=`<div class="dash-grid">`+cards.map((c,ci)=>{const exp=renderToday._exp&&renderToday._exp[c.title];const shown=exp?c.items:c.items.slice(0,8);
     return `<div class="dashcard ${c.tone}"><h3>${c.icon} ${c.title}<span class="cnt">${c.items.length}</span></h3>${shown.map((it,ii)=>`<div class="dashitem ${String(it.sub||"").replace(/<[^>]+>/g,"").length>26?"two":""}" data-c="${ci}" data-i="${ii}"><span class="di-main">${it.main}</span>${it.sub?`<span class="di-sub">${it.sub}</span>`:""}${it.acts?`<span class="di-acts">${it.acts.map((a,ai)=>`<button class="sm ghost" data-c="${ci}" data-i="${ii}" data-a="${ai}" title="${esc(a[2]||"")}">${a[0]}</button>`).join("")}</span>`:""}</div>`).join("")}${c.items.length>shown.length?`<div class="dashitem" data-more="${ci}"><span class="di-main" style="color:var(--accent)">＋ ${c.items.length-shown.length} more…</span></div>`:""}</div>`;}).join("")+`</div>`;
-  html+=`<div class="dash-grid dg-row" style="margin-top:14px"><div class="dashcard"><h3>📓 Today's journal</h3>${(todayJ&&(todayJ.body||todayJ.title))?`<div style="font-size:13px;white-space:pre-wrap;max-height:120px;overflow:auto;line-height:1.5">${esc(((todayJ.title?todayJ.title+"\n":"")+todayJ.body)).slice(0,400)}</div><button class="sm" id="openJ" style="margin-top:8px">Open journal</button>`:`<div class="dash-empty">No entry for today yet.</div><button class="sm" id="openJ" style="margin-top:8px">＋ Start today's note</button>`}</div>${efTodayHTML()}</div>`;
+  html+=`<div class="dash-grid dg-row" style="margin-top:14px"><div class="dashcard"><h3>📓 Today's journal</h3>${(todayJ&&(todayJ.body||todayJ.title))?`<div style="font-size:13px;white-space:pre-wrap;max-height:120px;overflow:auto;line-height:1.5">${esc(((todayJ.title?todayJ.title+"\n":"")+(todayJ.body||"")).slice(0,400))}</div><button class="sm" id="openJ" style="margin-top:8px">Open journal</button>`:`<div class="dash-empty">No entry for today yet.</div><button class="sm" id="openJ" style="margin-top:8px">＋ Start today's note</button>`}</div>${efTodayHTML()}</div>`;
   const attn=cards.reduce((n,c)=>n+c.items.length,0),wrap=encWarnHTML()+wrapUpHTML(),ag=agendaItems();
   host.innerHTML=`<div class="dash cockpit"><div class="ck-in">${cockpitHTML(agendaHTML(ag))}${wrap}<div class="ck-sech"><span class="ck-lbl">Needs attention · ${attn}</span></div>${html}</div></div>`;
   mountCockpit(host);
@@ -166,7 +166,7 @@ function renderNewerBar(){let b=document.getElementById("newerBar");
   b.innerHTML=`<b>⛔ Saving is off.</b> ${esc(newerMsg())}`;}
 
 /* ---------- encryption off while the file holds secrets ---------- */
-function secretCounts(){return {creds:state.credentials.length,refs:state.tasks.reduce((n,t)=>n+(t.reference||[]).filter(r=>r.secret).length,0)};}
+function secretCounts(){return {creds:state.credentials.length,refs:state.tasks.reduce((n,t)=>n+(t.reference||[]).filter(r=>r.secret).length,0)+(state.jobs||[]).reduce((n,j)=>n+(j.refs||[]).filter(r=>r.secret).length,0)};}
 function encWarnHTML(){if(state.settings.encryption)return "";const c=secretCounts();if(!c.creds&&!c.refs)return "";
   if(viewPref("encWarn.until","")>todayStr())return "";
   const what=[c.creds?`${c.creds} password${c.creds>1?"s":""} in the Vault`:"",c.refs?`${c.refs} secret reference${c.refs>1?"s":""} on demands`:""].filter(Boolean).join(" and ");

@@ -77,7 +77,7 @@ function openMenu(){
   root.querySelector("#mn-enc").onclick=()=>{close();openEncryptionDialog();};
   root.querySelector("#mn-autosave").onchange=e=>{state.settings.autosave=e.target.checked;markDirty();};
   root.querySelector("#mn-notes").onclick=()=>{close();openSearch("");};
-  root.querySelector("#mn-imgdir").onclick=async()=>{imagesDir=null;imgDirSaved=null;if(await ensureImgDir(true)){close();openMenu();}};
+  root.querySelector("#mn-imgdir").onclick=async()=>{if(await(imagesDir&&window.showDirectoryPicker?pickImgDir():ensureImgDir(true))){close();openMenu();}};
   const mif=root.querySelector("#mn-imgforget");if(mif)mif.onclick=async()=>{await forgetImgDir();toast("Images folder forgotten (files untouched)");close();openMenu();};
   {const cv=root.querySelector("#mn-dayk"),lo=4,hi=12,get=()=>(Math.min(hi,Math.max(lo,state.settings.dayHours))-lo)/(hi-lo);let tmr=0;
    DK.scope(cv,(c,w,h)=>{const C=efC(cv);V2.dotKnob(c,C,w/2,h/2+4,34,get(),C["pen-2"],{value:efFh(state.settings.dayHours),name:"hours"});});
@@ -94,7 +94,7 @@ function openMenu(){
   root.querySelector("#mn-export").onclick=exportDownload;
   root.querySelector("#mn-import").onclick=()=>{close();importViaInput();};
   root.querySelector("#mn-snaps").onclick=()=>{close();openSnapshots();};
-  root.querySelector("#mn-restore").onclick=async()=>{const r=await loadBackup();if(r==="encrypted"){close();await unlockStartup();if(!pendingEncrypted){dirty=true;renderSaveState();}}else if(r){resetActive();dirty=true;close();renderApp();toast("Restored from local backup — Ctrl+S to write it to your file");}else toast("No local backup found",true);};
+  root.querySelector("#mn-restore").onclick=async()=>{const r=await loadBackup();if(r==="encrypted"){close();await unlockStartup();if(!pendingEncrypted)markUnsaved();}else if(r){resetActive();markUnsaved();close();renderApp();toast("Restored from local backup — Ctrl+S to write it to your file");}else toast("No local backup found",true);};
   const mf=root.querySelector("#mn-forget");if(mf)mf.onclick=async()=>{await forgetHandle();toast("Forgot the remembered file");close();};
   root.querySelectorAll(".tpc").forEach(b=>b.onclick=()=>{setTheme(b.dataset.t);root.querySelectorAll(".tpc").forEach(x=>x.classList.toggle("primary",x===b));});
   root.querySelectorAll(".mpc").forEach(b=>b.onclick=()=>{try{localStorage.setItem(MOTION_KEY,b.dataset.m);}catch(e){}applyMotion();renderApp();root.querySelectorAll(".mpc").forEach(x=>x.classList.toggle("primary",x===b));});
@@ -114,7 +114,7 @@ async function openSnapshots(){
   root.querySelector(".modal-bg").onclick=e=>{if(e.target===root.querySelector(".modal-bg"))close();};
   root.querySelectorAll(".pickrow[data-i]").forEach(el=>el.onclick=async()=>{const s=arr[+el.dataset.i];
     if(!await askOk("Changes not yet in your file are replaced.",{title:"Restore the snapshot from "+s.date+"?",ok:"Restore"}))return;
-    try{if(await loadFromText(s.data,"snapshot "+s.date)){resetActive();dirty=true;close();renderApp();toast("Restored snapshot "+s.date+" — Ctrl+S to write it to your file");}}
+    try{if(await loadFromText(s.data,"snapshot "+s.date)){resetActive();markUnsaved();close();renderApp();toast("Restored snapshot "+s.date+" — Ctrl+S to write it to your file");}}
     catch(e){toast("Snapshot is unreadable: "+e.message,true);}});
 }
 

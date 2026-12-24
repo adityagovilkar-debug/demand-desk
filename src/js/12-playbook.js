@@ -105,7 +105,7 @@ function renderPlayKind(body,p){
         ${p.lastDone?`<span class="faint" style="font-size:11px">last done ${fmtTs(p.lastDone)}</span>`:""}
       </div>
       <p class="faint" style="font-size:12px">Appears on the Today dashboard from 14 days before it's due.</p>`;
-    body.querySelector("#rc-due").onchange=e=>{p.due=e.target.value;touch(p);renderApp();};
+    body.querySelector("#rc-due").onchange=e=>{p.due=e.target.value;p.dueDay=+p.due.slice(8,10)||0;touch(p);renderApp();};
     body.querySelector("#rc-rec").onchange=e=>{p.recur=e.target.value;touch(p);};
     body.querySelector("#rc-done").onclick=()=>{advanceRecurring(p);touch(p);renderApp();toast(p.due?"Done ✓ — next due "+p.due:"Done ✓");};
     return;

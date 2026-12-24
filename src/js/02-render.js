@@ -3,7 +3,7 @@
    ============================================================ */
 function renderApp(){
   EF_DAY=+state.settings.dayHours||8;renderNewerBar();requestAnimationFrame(v2AfterRender);
-  if(view!=="playbook")playTeam=false;
+  if(view!=="playbook"||activePlayId)playTeam=false;   /* a link to an entry leaves the team page */
   noteContent();meetingsEffortCatchUp();
   document.querySelectorAll(".navbtn").forEach(b=>b.classList.toggle("active",b.dataset.view===view));
   document.querySelector("main").classList.toggle("wide",view==="today"&&benchOn()&&contentCount()>0);

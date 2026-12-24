@@ -109,7 +109,9 @@ function openCloseDay(d){d=d&&d<=todayStr()?d:todayStr();const root=document.get
       made.forEach(e=>{const i=state.efforts.indexOf(e);if(i>=0)state.efforts.splice(i,1);});mt.forEach(([m,h0])=>{m.hours=h0;meetingEffortSync(m);});
       if(today)setViewPref("cd.done","");markDirty();renderApp();efTimerUI();});};
   boxes().forEach(b=>{b.oninput=sync;b.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();log();}};});
-  q("#cdLog").onclick=log;q("#cdCancel").onclick=close;bg.onclick=e=>{if(e.target===bg)close();};
-  q("#cdPrev").onclick=()=>openCloseDay(efAdd(d,-1));q("#cdNext").onclick=()=>openCloseDay(efAdd(d,1));
-  q("#cdOff").onclick=()=>openDaysOff({date:d});
+  /* hours typed but not logged aren't thrown away without asking */
+  const leave=fn=>{if(!boxes().some(b=>b.value.trim())){fn();return;}askOk("The hours you typed here haven't been logged.",{title:"Leave without logging?",ok:"Leave",danger:true}).then(y=>{if(y)fn();});};
+  q("#cdLog").onclick=log;q("#cdCancel").onclick=close;bg.onclick=e=>{if(e.target===bg)leave(close);};
+  q("#cdPrev").onclick=()=>leave(()=>openCloseDay(efAdd(d,-1)));q("#cdNext").onclick=()=>leave(()=>openCloseDay(efAdd(d,1)));
+  q("#cdOff").onclick=()=>leave(()=>openDaysOff({date:d}));
   sync();setTimeout(()=>{const b=boxes()[0];if(b)b.focus();},40);}

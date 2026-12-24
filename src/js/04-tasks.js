@@ -125,8 +125,8 @@ function renderJobDetail(){const j=activeJob(),host=document.getElementById("det
   q("#jb-title").onchange=e=>{j.title=e.target.value.trim()||"(untitled task)";touch(j);side();};
   q("#jb-asked").onchange=e=>{j.askedBy=e.target.value.trim();touch(j);side();};
   q("#jb-src").onchange=e=>{j.source=e.target.value;touch(j);side();};
-  q("#jb-rec").onchange=e=>{j.received=e.target.value||todayStr();touch(j);};
-  q("#jb-due").onchange=e=>{j.due=e.target.value;touch(j);side();};
+  q("#jb-rec").onchange=e=>{j.received=e.target.value||todayStr();touch(j);renderApp();};
+  q("#jb-due").onchange=e=>{j.due=e.target.value;touch(j);renderApp();};
   q("#jb-status").onchange=e=>{const v=e.target.value;
     if((v==="done"||v==="dropped")&&jobOpen(j)){e.target.value=j.status;openJobClose(j,v);return;}
     if(jobOpen({status:v})&&!jobOpen(j)){j.closedOn="";jobLog(j,"note","Reopened");}
@@ -144,7 +144,7 @@ function renderJobDetail(){const j=activeJob(),host=document.getElementById("det
   /* log */
   let kind="call";host.querySelectorAll("[data-lk]").forEach(b=>b.onclick=()=>{kind=b.dataset.lk;host.querySelectorAll("[data-lk]").forEach(x=>{x.classList.toggle("on",x===b);x.classList.toggle("ghost",x!==b);});q("#jb-ltext").focus();});
   const addLog=()=>{const tx=q("#jb-ltext").value.trim();if(!tx)return;jobLog(j,kind,tx,q("#jb-ldate").value||todayStr());
-    if(j.status==="open")j.status="progress";q("#jb-ltext").value="";drawLog();side();};
+    q("#jb-ltext").value="";if(j.status==="open"){j.status="progress";renderApp();const f=document.getElementById("jb-ltext");if(f)f.focus();return;}drawLog();side();};
   q("#jb-ladd").onclick=addLog;q("#jb-ltext").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();addLog();}};
   const drawLog=()=>{const el=q("#jb-log"),L=j.log.slice().sort((a,b)=>b.date.localeCompare(a.date));
     el.innerHTML=L.map(x=>`<div class="jb-le" data-id="${x.id}"><span class="ic" title="${JOB_LOG[x.kind].l}">${JOB_LOG[x.kind].i}</span><span class="mono d">${shortD(x.date)}</span><span class="tx">${linkify(x.text)}</span><button class="ghost sm jb-led" title="Edit">✎</button><button class="ghost sm danger jb-lrm" title="Delete">✕</button></div>`).join("")||`<div class="faint" style="font-size:12px;padding:4px 2px">Nothing yet — log calls, your analysis, updates that come in, and what you sent.</div>`;

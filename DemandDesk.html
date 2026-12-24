@@ -1909,7 +1909,7 @@ const DEF_TIERS=[{d:"3",label:"Development",short:"DEV"},{d:"2",label:"Pre-prod 
 /* The data format this copy understands. Bump it whenever a change adds or reshapes saved data —
    an older copy then refuses to save a file written by a newer one, instead of dropping fields
    it doesn't know about. */
-const DATA_VERSION=34;
+const DATA_VERSION=35;
 let dataNewer=0;   /* the version of a loaded file that's newer than this copy (0 = fine) */
 const SELFTEST=/[?&]selftest\b/.test(location.search);   /* sandbox: nothing is read from or written to your data */
 function newerMsg(){return `This data was saved by a newer Demand Desk (data version ${dataNewer}); this copy understands up to ${DATA_VERSION}. Saving is switched off so nothing gets dropped — open the file with the newest DemandDesk.html.`;}
@@ -1998,7 +1998,15 @@ function safeToPersist(){return !SELFTEST&&!dataNewer&&!pendingEncrypted&&isVali
 /* editSeq counts edits, so a save only clears "dirty" if nothing changed while the file
    was being written — an edit made mid-write stays unsaved and goes out with the next save. */
 let editSeq=0;
-function markDirty(){noteContent();dirty=true;editSeq++;renderSaveState();backupLocal();scheduleAutoSave();}
+function markDirty(){noteContent();dirty=true;editSeq++;noteUnsaved(true);renderSaveState();backupLocal();scheduleAutoSave();}
+/* the screen now holds something the file doesn't, but nothing was typed (a restore): no auto-save is started */
+function markUnsaved(){dirty=true;editSeq++;noteUnsaved(true);renderSaveState();}
+/* Closing with edits that never reached the file used to come back as "Saved": they were in the browser
+   backup, so the screen was right, but the file was behind and nothing said so. This remembers it. */
+const UNSAVED_KEY="demanddesk.unsaved";
+function noteUnsaved(v){if(SELFTEST)return;try{if(v)localStorage.setItem(UNSAVED_KEY,"1");else localStorage.removeItem(UNSAVED_KEY);}catch(e){}}
+function wasUnsaved(){try{return localStorage.getItem(UNSAVED_KEY)==="1";}catch(e){return false;}}
+function resumeUnsaved(){if(SELFTEST||pendingEncrypted||dirty||!wasUnsaved()||!(fileHandle||savedHandle))return;dirty=true;renderSaveState();scheduleAutoSave();}
 function renderSaveState(){const el=document.getElementById("saveState");
   document.title=(dirty?"● ":"")+"Demand Desk — ABAP Work Tracker";
   if(!el)return;
@@ -2011,8 +2019,11 @@ function renderSaveState(){const el=document.getElementById("saveState");
     else st("nm","Not saved","No data file chosen yet, so your changes live only in this browser's backup. Fix: 💾 Save and pick a file.","dirty");}
   else if(fileHandle)st("live",lastSaveAuto?"Auto-saved":"Saved",`Everything is in ${fileHandle.name}.`,"saved");
   else{el.innerHTML="";el.className="savestate saved";}}
-/* ---------- auto-save (writes to the connected file ~30s after the last change) ---------- */
-function scheduleAutoSave(){clearTimeout(autoSaveTimer);if(!state.settings.autosave||!supportsFS)return;autoSaveTimer=setTimeout(autoSaveNow,30000);autoSaveDue=Date.now()+30000;}
+/* ---------- auto-save (writes to the connected file ~30s after the first unsaved change) ---------- */
+/* the clock starts at the first unsaved edit and isn't pushed back by the next one — steady work used to
+   postpone the save for as long as it lasted */
+function scheduleAutoSave(){if(!state.settings.autosave||!supportsFS){clearTimeout(autoSaveTimer);autoSaveTimer=null;return;}
+  if(autoSaveTimer)return;autoSaveTimer=setTimeout(()=>{autoSaveTimer=null;autoSaveNow();},30000);autoSaveDue=Date.now()+30000;}
 async function autoSaveNow(){
   if(!state.settings.autosave||!fileHandle||!dirty||diskConflict||pendingEncrypted||dataNewer||SELFTEST)return;
   if(!isValidState(state)||(hadContent&&contentCount()===0))return; /* silent guard — never auto-write a suspicious state; manual Save still asks */
@@ -2020,17 +2031,20 @@ async function autoSaveNow(){
   try{const f=await diskChanged();
     if(f){diskConflict=f;renderSaveState();toast("Your data file was changed outside this window — auto-save paused. Click the red notice to decide.",true);return;}
     await writeFile();lastSaveAuto=true;renderSaveState();maybeSnapshot();}
-  catch(e){/* e.g. permission revoked — stay dirty; manual 💾 Save will surface the error */}
+  catch(e){/* permission revoked: stay dirty, a manual 💾 Save surfaces the error. Anything else (the file briefly locked, e.g. by OneDrive) is tried again */
+    if(e&&e.name!=="NotAllowedError")scheduleAutoSave();}
 }
 /* The one place that writes the data file. Serialised, so an auto-save and a Ctrl+S
    can never interleave two writes to the same file. */
 function writeFile(){
   if(dataNewer||SELFTEST)return Promise.reject(new Error(SELFTEST?"self-test sandbox — nothing is saved":newerMsg()));
   const run=(savePromise||Promise.resolve()).catch(()=>{}).then(async()=>{
-    const seq=editSeq;
-    const w=await fileHandle.createWritable();await w.write(await serializeData());await w.close();
+    /* the file and what goes into it are taken together, first: opening another file meanwhile can't mix the two */
+    const seq=editSeq,h=fileHandle,txt=await serializeData();
+    const w=await h.createWritable();await w.write(txt);await w.close();
+    if(fileHandle!==h)return;
     await noteFileSig();lastWriteAt=Date.now();if(typeof markSaved==="function")markSaved();
-    if(editSeq===seq)dirty=false;else scheduleAutoSave();});
+    if(editSeq===seq){dirty=false;noteUnsaved(false);clearTimeout(autoSaveTimer);autoSaveTimer=null;}else scheduleAutoSave();});
   savePromise=run;
   return run.finally(()=>{if(savePromise===run)savePromise=null;});
 }
@@ -2060,7 +2074,7 @@ function resolveDiskConflict(f){
     try{await snapshotNow("before reloading "+fileHandle.name);
       const cur=await fileHandle.getFile();
       if(!await loadFromText(await cur.text(),fileHandle.name))return;
-      diskConflict=null;dirty=false;await noteFileSig();backupLocal();renderApp();toast("Loaded the newer file from disk");}
+      diskConflict=null;dirty=false;noteUnsaved(false);await noteFileSig();backupLocal();renderApp();toast("Loaded the newer file from disk");}
     catch(e){toast("Couldn't load it: "+e.message,true);}};
   root.querySelector("#dc-keep").onclick=async()=>{close();diskConflict=null;await noteFileSig();saveFile();};
 }
@@ -2305,7 +2319,7 @@ const PLAY_KINDS={
 };
 function normPlay(p){return{id:p.id||uid(),kind:PLAY_KINDS[p.kind]?p.kind:"process",title:p.title||"(untitled)",category:p.category||"",body:p.body||"",pinned:!!p.pinned,
   steps:(p.steps||[]).map(s=>({id:s.id||uid(),text:s.text||""})),
-  due:p.due||"",recur:["annual","quarterly","monthly","once"].includes(p.recur)?p.recur:"annual",lastDone:p.lastDone||null,
+  due:p.due||"",dueDay:Math.min(31,Math.max(0,+p.dueDay||0)),recur:["annual","quarterly","monthly","once"].includes(p.recur)?p.recur:"annual",lastDone:p.lastDone||null,
   from:p.from||"",to:p.to||"",systems:(p.systems||[]).slice(),
   people:(p.people||[]).map(x=>({id:x.id||uid(),name:x.name||"",role:x.role||"",contact:x.contact||""})),
   fromTaskId:p.fromTaskId||"",fromLessonId:p.fromLessonId||"",fromDate:p.fromDate||"",
@@ -2316,11 +2330,10 @@ function advanceRecurring(p){
   p.lastDone=Date.now();
   if(!p.due)return;
   if(p.recur==="once"){p.due="";return;}
-  const d=new Date(p.due+"T00:00:00"),day=d.getDate();
-  if(p.recur==="annual")d.setFullYear(d.getFullYear()+1);
-  else if(p.recur==="quarterly")d.setMonth(d.getMonth()+3);
-  else d.setMonth(d.getMonth()+1);
-  if(d.getDate()!==day)d.setDate(0); /* month overflow (e.g. Jan 31 + 1mo) → clamp to month end */
+  /* the day you chose is kept (v35): the 31st goes to 28 Feb and then back to 31 Mar, not on to 28 Mar */
+  const d=new Date(p.due+"T00:00:00"),day=Math.max(d.getDate(),p.dueDay||0);p.dueDay=day;d.setDate(1);
+  d.setMonth(d.getMonth()+(p.recur==="annual"?12:p.recur==="quarterly"?3:1));
+  d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));
   p.due=isoD(d);
 }
 function normToc(x){return{id:x.id||uid(),number:x.number||"",desc:x.desc||"",syncs:(x.syncs||[]).map(s=>({system:s.system||"",date:s.date||""})),notes:x.notes||""};}
@@ -2398,7 +2411,7 @@ async function loadFromText(txt,labelName){
       if(!dec||!Array.isArray(dec.tasks))throw new Error(NOT_DD);
       state=migrate(dec);masterPassword=pw;break;}
   }else{if(!Array.isArray(parsed.tasks))throw new Error(NOT_DD);state=migrate(parsed);masterPassword=null;}
-  pendingEncrypted=null;
+  pendingEncrypted=null;editSeq++;   /* anything worked out from the old data is stale */
   return true;
 }
 const UNSAVED_MSG="You have changes that haven't reached your data file yet.\n\nOpening a different file replaces what's on screen (a copy is kept first — ⋯ → Restore a daily snapshot). Continue?";
@@ -2407,8 +2420,9 @@ async function openFile(){if(!supportsFS)return importViaInput();
   try{const[h]=await window.showOpenFilePicker({types:[{description:"Demand Desk data",accept:{"application/json":[".json"]}}]});
     const f=await h.getFile();const txt=await f.text();
     if(dirty)await snapshotNow("before opening "+h.name);
+    if(savePromise)await savePromise.catch(()=>{});   /* let a save to the old file finish first */
     if(!await loadFromText(txt,h.name))return;
-    fileHandle=h;diskConflict=null;dirty=false;setFileLabel(h.name);await noteFileSig();rememberHandle();resetActive();backupLocal();renderApp();toast("Opened "+h.name);
+    fileHandle=h;diskConflict=null;dirty=false;noteUnsaved(false);setFileLabel(h.name);await noteFileSig();rememberHandle();resetActive();backupLocal();renderApp();toast("Opened "+h.name);
   }catch(e){if(e.name!=="AbortError")toast("Couldn't open: "+e.message,true);}}
 async function saveGuardOk(action){
   if(SELFTEST){toast("Self-test sandbox — nothing is saved",true);return false;}
@@ -2434,7 +2448,16 @@ async function exportDownload(){if(!await saveGuardOk("download"))return;const b
   renderSaveState();maybeSnapshot();toast("Downloaded data file"+(isEncrypted()?" 🔒":""));}
 async function importViaInput(){flushEdits();if(dirty&&!await askOk(UNSAVED_MSG,{title:"Open another file?",ok:"Open"}))return;
   const i=document.createElement("input");i.type="file";i.accept=".json,application/json";
-  i.onchange=()=>{const f=i.files[0];if(!f)return;const r=new FileReader();r.onload=async()=>{try{if(dirty)await snapshotNow("before importing "+f.name);if(!await loadFromText(r.result,f.name))return;dirty=false;resetActive();backupLocal();renderApp();toast("Imported "+f.name);}catch(e){toast("Bad file: "+e.message,true);}};r.readAsText(f);};i.click();}
+  i.onchange=()=>{const f=i.files[0];if(!f)return;const r=new FileReader();r.onload=async()=>{try{if(dirty)await snapshotNow("before importing "+f.name);if(savePromise)await savePromise.catch(()=>{});
+      if(!await loadFromText(r.result,f.name))return;await importedData(f.name);}catch(e){toast("Bad file: "+e.message,true);}};r.readAsText(f);};i.click();}
+
+/* An imported file comes in as a copy the browser can't write back to. The file that was linked before is let
+   go: it used to stay linked, so the next auto-save wrote the imported data over it. */
+async function importedData(name){
+  resetActive();
+  if(!supportsFS){dirty=false;backupLocal();renderApp();toast("Imported "+name);return;}
+  const had=fileHandle||savedHandle;fileHandle=null;fileSig=null;diskConflict=null;setFileLabel("");if(had)await forgetHandle();
+  markDirty();renderApp();toast(`Imported ${name} — ${had?`${had.name||"the file you had open"} is untouched and no longer linked; `:""}💾 Save picks the file it goes to`);}
 
 /* password prompt — returns Promise<string|null> */
 function promptPassword(title,confirm){
@@ -2558,7 +2581,7 @@ function demandLabel(t){if(!t)return "";if(!t.demandId)return t.title;return dem
    ============================================================ */
 function renderApp(){
   EF_DAY=+state.settings.dayHours||8;renderNewerBar();requestAnimationFrame(v2AfterRender);
-  if(view!=="playbook")playTeam=false;
+  if(view!=="playbook"||activePlayId)playTeam=false;   /* a link to an entry leaves the team page */
   noteContent();meetingsEffortCatchUp();
   document.querySelectorAll(".navbtn").forEach(b=>b.classList.toggle("active",b.dataset.view===view));
   document.querySelector("main").classList.toggle("wide",view==="today"&&benchOn()&&contentCount()>0);
@@ -2694,7 +2717,7 @@ function renderToday(){
   if(!cards.length)html+=`<div class="dashcard" style="max-width:440px"><h3>✓ All clear</h3><div class="dash-empty">Nothing overdue, no bugs, nothing waiting. Nice.</div></div>`;
   else html+=`<div class="dash-grid">`+cards.map((c,ci)=>{const exp=renderToday._exp&&renderToday._exp[c.title];const shown=exp?c.items:c.items.slice(0,8);
     return `<div class="dashcard ${c.tone}"><h3>${c.icon} ${c.title}<span class="cnt">${c.items.length}</span></h3>${shown.map((it,ii)=>`<div class="dashitem ${String(it.sub||"").replace(/<[^>]+>/g,"").length>26?"two":""}" data-c="${ci}" data-i="${ii}"><span class="di-main">${it.main}</span>${it.sub?`<span class="di-sub">${it.sub}</span>`:""}${it.acts?`<span class="di-acts">${it.acts.map((a,ai)=>`<button class="sm ghost" data-c="${ci}" data-i="${ii}" data-a="${ai}" title="${esc(a[2]||"")}">${a[0]}</button>`).join("")}</span>`:""}</div>`).join("")}${c.items.length>shown.length?`<div class="dashitem" data-more="${ci}"><span class="di-main" style="color:var(--accent)">＋ ${c.items.length-shown.length} more…</span></div>`:""}</div>`;}).join("")+`</div>`;
-  html+=`<div class="dash-grid dg-row" style="margin-top:14px"><div class="dashcard"><h3>📓 Today's journal</h3>${(todayJ&&(todayJ.body||todayJ.title))?`<div style="font-size:13px;white-space:pre-wrap;max-height:120px;overflow:auto;line-height:1.5">${esc(((todayJ.title?todayJ.title+"\n":"")+todayJ.body)).slice(0,400)}</div><button class="sm" id="openJ" style="margin-top:8px">Open journal</button>`:`<div class="dash-empty">No entry for today yet.</div><button class="sm" id="openJ" style="margin-top:8px">＋ Start today's note</button>`}</div>${efTodayHTML()}</div>`;
+  html+=`<div class="dash-grid dg-row" style="margin-top:14px"><div class="dashcard"><h3>📓 Today's journal</h3>${(todayJ&&(todayJ.body||todayJ.title))?`<div style="font-size:13px;white-space:pre-wrap;max-height:120px;overflow:auto;line-height:1.5">${esc(((todayJ.title?todayJ.title+"\n":"")+(todayJ.body||"")).slice(0,400))}</div><button class="sm" id="openJ" style="margin-top:8px">Open journal</button>`:`<div class="dash-empty">No entry for today yet.</div><button class="sm" id="openJ" style="margin-top:8px">＋ Start today's note</button>`}</div>${efTodayHTML()}</div>`;
   const attn=cards.reduce((n,c)=>n+c.items.length,0),wrap=encWarnHTML()+wrapUpHTML(),ag=agendaItems();
   host.innerHTML=`<div class="dash cockpit"><div class="ck-in">${cockpitHTML(agendaHTML(ag))}${wrap}<div class="ck-sech"><span class="ck-lbl">Needs attention · ${attn}</span></div>${html}</div></div>`;
   mountCockpit(host);
@@ -2750,7 +2773,7 @@ function renderNewerBar(){let b=document.getElementById("newerBar");
   b.innerHTML=`<b>⛔ Saving is off.</b> ${esc(newerMsg())}`;}
 
 /* ---------- encryption off while the file holds secrets ---------- */
-function secretCounts(){return {creds:state.credentials.length,refs:state.tasks.reduce((n,t)=>n+(t.reference||[]).filter(r=>r.secret).length,0)};}
+function secretCounts(){return {creds:state.credentials.length,refs:state.tasks.reduce((n,t)=>n+(t.reference||[]).filter(r=>r.secret).length,0)+(state.jobs||[]).reduce((n,j)=>n+(j.refs||[]).filter(r=>r.secret).length,0)};}
 function encWarnHTML(){if(state.settings.encryption)return "";const c=secretCounts();if(!c.creds&&!c.refs)return "";
   if(viewPref("encWarn.until","")>todayStr())return "";
   const what=[c.creds?`${c.creds} password${c.creds>1?"s":""} in the Vault`:"",c.refs?`${c.refs} secret reference${c.refs>1?"s":""} on demands`:""].filter(Boolean).join(" and ");
@@ -2948,8 +2971,8 @@ function renderJobDetail(){const j=activeJob(),host=document.getElementById("det
   q("#jb-title").onchange=e=>{j.title=e.target.value.trim()||"(untitled task)";touch(j);side();};
   q("#jb-asked").onchange=e=>{j.askedBy=e.target.value.trim();touch(j);side();};
   q("#jb-src").onchange=e=>{j.source=e.target.value;touch(j);side();};
-  q("#jb-rec").onchange=e=>{j.received=e.target.value||todayStr();touch(j);};
-  q("#jb-due").onchange=e=>{j.due=e.target.value;touch(j);side();};
+  q("#jb-rec").onchange=e=>{j.received=e.target.value||todayStr();touch(j);renderApp();};
+  q("#jb-due").onchange=e=>{j.due=e.target.value;touch(j);renderApp();};
   q("#jb-status").onchange=e=>{const v=e.target.value;
     if((v==="done"||v==="dropped")&&jobOpen(j)){e.target.value=j.status;openJobClose(j,v);return;}
     if(jobOpen({status:v})&&!jobOpen(j)){j.closedOn="";jobLog(j,"note","Reopened");}
@@ -2967,7 +2990,7 @@ function renderJobDetail(){const j=activeJob(),host=document.getElementById("det
   /* log */
   let kind="call";host.querySelectorAll("[data-lk]").forEach(b=>b.onclick=()=>{kind=b.dataset.lk;host.querySelectorAll("[data-lk]").forEach(x=>{x.classList.toggle("on",x===b);x.classList.toggle("ghost",x!==b);});q("#jb-ltext").focus();});
   const addLog=()=>{const tx=q("#jb-ltext").value.trim();if(!tx)return;jobLog(j,kind,tx,q("#jb-ldate").value||todayStr());
-    if(j.status==="open")j.status="progress";q("#jb-ltext").value="";drawLog();side();};
+    q("#jb-ltext").value="";if(j.status==="open"){j.status="progress";renderApp();const f=document.getElementById("jb-ltext");if(f)f.focus();return;}drawLog();side();};
   q("#jb-ladd").onclick=addLog;q("#jb-ltext").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();addLog();}};
   const drawLog=()=>{const el=q("#jb-log"),L=j.log.slice().sort((a,b)=>b.date.localeCompare(a.date));
     el.innerHTML=L.map(x=>`<div class="jb-le" data-id="${x.id}"><span class="ic" title="${JOB_LOG[x.kind].l}">${JOB_LOG[x.kind].i}</span><span class="mono d">${shortD(x.date)}</span><span class="tx">${linkify(x.text)}</span><button class="ghost sm jb-led" title="Edit">✎</button><button class="ghost sm danger jb-lrm" title="Delete">✕</button></div>`).join("")||`<div class="faint" style="font-size:12px;padding:4px 2px">Nothing yet — log calls, your analysis, updates that come in, and what you sent.</div>`;
@@ -3328,7 +3351,9 @@ function renderDetail(){
    const co=host.querySelector(".cb-obj");if(co)co.onclick=()=>{activeTab="objects";renderDetail();enterPulse("detail");};
    const ob=host.querySelector(".clashband canvas");if(ob&&benchOn())DK.scope(ob,drawOrbit);
    const nt=host.querySelector(".natick");if(nt)DK.scope(nt,drawTick);}
-  host.querySelector("#btnDelTask").onclick=()=>deleteWithUndo(`Deleted ${demandLabel(t)}`,()=>{state.tasks=state.tasks.filter(x=>x.id!==t.id);state.efforts=state.efforts.filter(e=>e.taskId!==t.id);state.meetings.forEach(m=>m.taskIds=m.taskIds.filter(id=>id!==t.id));state.journal.forEach(j=>j.taskIds=(j.taskIds||[]).filter(id=>id!==t.id));state.debug.forEach(s=>{if(s.taskId===t.id)s.taskId="";});state.images.forEach(im=>im.links=im.links.filter(l=>!(l.kind==="demand"&&l.id===t.id)));activeId=null;});
+  host.querySelector("#btnDelTask").onclick=()=>deleteWithUndo(`Deleted ${demandLabel(t)}`,()=>{state.tasks=state.tasks.filter(x=>x.id!==t.id);state.efforts=state.efforts.filter(e=>e.taskId!==t.id);state.meetings.forEach(m=>m.taskIds=m.taskIds.filter(id=>id!==t.id));state.journal.forEach(j=>j.taskIds=(j.taskIds||[]).filter(id=>id!==t.id));state.debug.forEach(s=>{if(s.taskId===t.id)s.taskId="";});state.images.forEach(im=>im.links=im.links.filter(l=>!(l.kind==="demand"&&l.id===t.id)));
+    state.jobs.forEach(j=>j.taskIds=(j.taskIds||[]).filter(id=>id!==t.id));state.wins.forEach(w=>{if(w.taskId===t.id)w.taskId="";});state.playbook.forEach(p=>{if(p.fromTaskId===t.id)p.fromTaskId="";});
+    state.tasks.forEach(x=>(x.objects||[]).forEach(o=>{if(o.ackClash)o.ackClash=o.ackClash.filter(id=>id!==t.id);}));activeId=null;});
   host.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{activeTab=b.dataset.tab;renderDetail();enterPulse("detail");});
   const body=host.querySelector("#detailBody");
   if(activeTab==="overview")renderOverview(body,t);
@@ -3441,7 +3466,14 @@ function renderTree(host,t,list,rr){
     if(kids&&!s.collapsed)renderTree(node.querySelector(".children"),t,s.children,rr);
     host.appendChild(node);});
 }
-function editInline(span,val,cb){const inp=document.createElement("input");inp.value=val;inp.style.width="100%";span.replaceWith(inp);inp.focus();inp.select();const done=()=>cb(inp.value.trim());inp.onblur=done;inp.onkeydown=e=>{if(e.key==="Enter")inp.blur();if(e.key==="Escape"){e.stopPropagation();inp.value=val;inp.blur();}};}
+/* Text of several lines opens in a box of several lines: a one-line field dropped the line breaks, so just
+   clicking a comment and leaving it ran its lines together. Nothing changed = nothing touched. */
+function editInline(span,val,cb){val=String(val||"");const multi=/\n/.test(val),inp=document.createElement(multi?"textarea":"input");
+  inp.value=val;inp.style.width="100%";if(multi){inp.rows=Math.min(14,val.split("\n").length+1);inp.title="Ctrl+Enter to finish · Esc to leave it as it was";}
+  span.replaceWith(inp);inp.focus();if(!multi)inp.select();let over=false;
+  const done=()=>{if(over)return;over=true;if(editInline.cur===done)editInline.cur=null;const v=inp.value.trim();if(v===val.trim()){inp.replaceWith(span);return;}cb(v);};
+  editInline.cur=done;inp.onblur=done;
+  inp.onkeydown=e=>{if(e.key==="Enter"&&(!multi||e.ctrlKey||e.metaKey)){e.preventDefault();inp.blur();}if(e.key==="Escape"){e.stopPropagation();inp.value=val;inp.blur();}};}
 
 function fmtTs(ts){const d=new Date(ts),y=d.getFullYear()!==new Date().getFullYear();return d.toLocaleDateString("en-GB",{day:"2-digit",month:"short",...(y?{year:"numeric"}:{})})+" · "+d.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});}
 function renderComments(host,owner,onChange){
@@ -3546,6 +3578,9 @@ function renderTransports(body,t){
     const host=body.querySelector("#trList");host.innerHTML="";const cidx=clashIndex(),FP=trFoldPlan(t);
     if(!t.transports.length){host.innerHTML=`<div class="faint" style="font-size:12px;padding:4px 2px">No transports yet.</div>`;const m=body.querySelector("#trMap");if(m)m.innerHTML="";return;}
     trFoldCards(body,host,FP);
+    /* ↑ ↓ go past folded transports to the next one you can see */
+    const step=(i,d)=>{let k=i+d;while(k>=0&&k<t.transports.length&&FP.hideTr.has(t.transports[k].id))k+=d;return k>=0&&k<t.transports.length?k:-1;};
+    const shift=(i,d)=>{const k=step(i,d);if(k<0)return;const [x]=t.transports.splice(i,1);t.transports.splice(k,0,x);touch(t);drawTrs();drawReadiness();};
     t.transports.forEach((tr,idx)=>{if(FP.hideTr.has(tr.id))return;
       const toc=tocFor(t,tr);const reached=reachedSystems(t,tr);const target=goliveTargetFor(t);const cust=isCust(tr);
       const card=document.createElement("div");card.className="trcard"+(cust?" cust":"");card.dataset.trid=tr.id;
@@ -3554,7 +3589,7 @@ function renderTransports(body,t){
       card.innerHTML=`
         <div class="trtop">
           <span class="seq">${idx+1}</span>
-          <span class="reorder"><button class="ghost sm up" title="Move up" ${idx===0?"disabled":""}>↑</button><button class="ghost sm down" title="Move down" ${idx===t.transports.length-1?"disabled":""}>↓</button></span>
+          <span class="reorder"><button class="ghost sm up" title="Move up" ${step(idx,-1)<0?"disabled":""}>↑</button><button class="ghost sm down" title="Move down" ${step(idx,1)<0?"disabled":""}>↓</button></span>
           <input class="mono num" value="${esc(tr.number)}" placeholder="H03K9..">
           <input class="dsc" value="${esc(tr.desc)}" placeholder="Short description">
           <select class="kind" title="Workbench = client-independent · Customizing = client-specific">
@@ -3607,8 +3642,8 @@ function renderTransports(body,t){
         const c=normToc({number:n.trim(),desc:tr.desc});(t.tocs=t.tocs||[]).push(c);tr.tocId=c.id;touch(t);drawTrs();drawTocs();drawReadiness();
         toast(`${c.number||"New ToC"} created and ${tr.number||"the transport"} bundled in — record where the ToC moves under Transports of Copies`);};}
       q(".del").onclick=()=>deleteWithUndo(`Deleted transport ${tr.number||"(unnumbered)"}`,()=>{t.transports=t.transports.filter(x=>x.id!==tr.id);touch(t);});
-      q(".up").onclick=()=>{if(idx>0){[t.transports[idx-1],t.transports[idx]]=[t.transports[idx],t.transports[idx-1]];touch(t);drawTrs();drawReadiness();}};
-      q(".down").onclick=()=>{if(idx<t.transports.length-1){[t.transports[idx+1],t.transports[idx]]=[t.transports[idx],t.transports[idx+1]];touch(t);drawTrs();drawReadiness();}};
+      q(".up").onclick=()=>shift(idx,-1);
+      q(".down").onclick=()=>shift(idx,1);
       const syncHost=q(".syncs");
       /* synced straight to many systems: the same grid as a ToC, date rows behind Edit moves */
       const drawSyncs=()=>{syncHost.innerHTML="";const n=tr.syncs.filter(s=>s.system).length,many=n>3,open=!many||tocEdit.has(tr.id),ab=q(".addsync");
@@ -3716,6 +3751,8 @@ function exportTransportsCSV(){
 /* ----- TECH SPEC ----- */
 function specSubsHtml(list){return `<ul>${list.map(s=>`<li>[${s.done?"✓":"&nbsp;"}] ${esc(s.title)}${s.dueDate?` <i>(due ${s.dueDate})</i>`:""}${s.children.length?specSubsHtml(s.children):""}</li>`).join("")}</ul>`;}
 function specSubsMd(list,d){let o="";list.forEach(s=>{o+=`${"  ".repeat(d)}- [${s.done?"x":" "}] ${s.title}${s.dueDate?` _(due ${s.dueDate})_`:""}\n`;o+=specSubsMd(s.children,d+1);});return o;}
+/* text going into a Markdown table cell: a | or a line break would break the row */
+const mdCell=x=>String(x==null?"":x).replace(/\|/g,"\\|").replace(/\r?\n/g," ");
 function buildTechSpecHTML(t){
   const calls=meetingsForTask(t.id);
   return `<h1>Post-Delivery Technical Specification</h1>
@@ -3724,7 +3761,7 @@ function buildTechSpecHTML(t){
    ${(()=>{const e=epicById(t.epicId);return e?`<p class="meta"><b>Epic:</b> ${esc(epicLabel(e))}${e.owner?" ("+esc(e.owner)+")":""}</p>`:"";})()}
    ${(t.project||t.theme)?`<p class="meta"><b>Project:</b> ${esc(t.project)||"—"} &nbsp;|&nbsp; <b>Theme:</b> ${esc(t.theme)||"—"}</p>`:""}
    ${(reworkCount(t)||deliveredDates(t).length)?`<p class="meta"><b>Delivered:</b> ${deliveredDates(t).join(", ")||"—"} &nbsp;|&nbsp; <b>Rework cycles:</b> ${reworkCount(t)}</p>`:""}
-   <h3>1. Functional Requirement</h3><p>${esc(t.description)||"<i>none captured</i>"}</p>
+   <h3>1. Functional Requirement</h3><p style="white-space:pre-wrap">${esc(t.description)||"<i>none captured</i>"}</p>
    <h3>2. Work Breakdown (as delivered)</h3>${t.subtasks.length?specSubsHtml(t.subtasks):"<p><i>no subtasks</i></p>"}
    <h3>3. Objects Changed</h3>${t.objects.length?`<table><tr><th>Object</th><th>Type</th><th>Action</th><th>Description</th><th>In TR(s)</th></tr>${t.objects.map(o=>`<tr><td>${esc(o.name)}</td><td>${esc(o.type)}</td><td>${esc(o.action)}</td><td>${esc(o.desc)}</td><td>${trsForObject(t,o.id).map(x=>esc(x.number||"")).join(", ")||"—"}</td></tr>`).join("")}</table>`:"<p><i>none logged</i></p>"}
    <h3>4. Transports</h3>${t.transports.length?`<table><tr><th>#</th><th>TR</th><th>Kind</th><th>Origin</th><th>Reached (incl. via ToC)</th><th>Destinations</th><th>ToC</th><th>Released</th></tr>${t.transports.map((tr,i)=>{const toc=tocFor(t,tr);const cl=isCust(tr)&&tr.client?" / "+esc(tr.client):"";return `<tr><td>${i+1}</td><td>${esc(tr.number)}${tr.desc?" – "+esc(tr.desc):""}</td><td>${isCust(tr)?"Customizing":"Workbench"}</td><td>${esc(tr.system)}${cl}</td><td>${effectiveSyncs(t,tr).map(s=>esc(s.system)+cl+(s.date?" ("+s.date+")":"")+(s.via?" via ToC":"")).join(", ")||"—"}</td><td>${esc(trTargets(t,tr).join(" → "))||"—"}${trComplete(t,tr)?" ✓":""}</td><td>${toc?esc(toc.number):"—"}</td><td>${tr.released?"Yes":"No"}</td></tr>`;}).join("")}</table>${(t.tocs&&t.tocs.length)?`<p style="margin-top:6px"><b>Transports of Copies:</b> ${t.tocs.map(c=>esc(c.number)+(c.syncs.filter(s=>s.system).length?" → "+c.syncs.filter(s=>s.system).map(s=>esc(s.system)).join(", "):"")).join(" · ")}</p>`:""}`:"<p><i>none logged</i></p>"}
@@ -3744,14 +3781,14 @@ function buildTechSpecMarkdown(t){
   L.push(`### 1. Functional Requirement`,t.description||"_(none captured)_",``);
   L.push(`### 2. Work Breakdown (as delivered)`,t.subtasks.length?specSubsMd(t.subtasks,0):"_(no subtasks)_",``);
   L.push(`### 3. Objects Changed`);
-  if(t.objects.length){L.push(`| Object | Type | Action | Description | In TR(s) |`,`|---|---|---|---|---|`);t.objects.forEach(o=>L.push(`| ${o.name} | ${o.type} | ${o.action} | ${(o.desc||"").replace(/\n/g," ")} | ${trsForObject(t,o.id).map(x=>x.number||"").join(", ")||"—"} |`));}else L.push("_(none logged)_");
+  if(t.objects.length){L.push(`| Object | Type | Action | Description | In TR(s) |`,`|---|---|---|---|---|`);t.objects.forEach(o=>L.push(`| ${mdCell(o.name)} | ${mdCell(o.type)} | ${o.action} | ${mdCell(o.desc)} | ${trsForObject(t,o.id).map(x=>x.number||"").join(", ")||"—"} |`));}else L.push("_(none logged)_");
   L.push(``,`### 4. Transports`);
-  if(t.transports.length){L.push(`| # | TR | Kind | Origin | Reached (incl. via ToC) | Destinations | ToC | Released |`,`|---|---|---|---|---|---|---|---|`);t.transports.forEach((tr,i)=>{const toc=tocFor(t,tr);const cl=isCust(tr)&&tr.client?" / "+tr.client:"";const sy=effectiveSyncs(t,tr).map(s=>`${s.system}${cl}${s.date?" ("+s.date+")":""}${s.via?" via ToC":""}`).join(", ");L.push(`| ${i+1} | ${tr.number}${tr.desc?" – "+tr.desc:""} | ${isCust(tr)?"Customizing":"Workbench"} | ${tr.system}${cl} | ${sy||"—"} | ${trTargets(t,tr).join(" → ")||"—"}${trComplete(t,tr)?" ✓":""} | ${toc?toc.number:"—"} | ${tr.released?"Yes":"No"} |`);});if(t.tocs&&t.tocs.length){L.push(``,`**Transports of Copies:** `+t.tocs.map(c=>c.number+(c.syncs.filter(s=>s.system).length?" → "+c.syncs.filter(s=>s.system).map(s=>s.system).join(", "):"")).join(" · "));}}else L.push("_(none logged)_");
+  if(t.transports.length){L.push(`| # | TR | Kind | Origin | Reached (incl. via ToC) | Destinations | ToC | Released |`,`|---|---|---|---|---|---|---|---|`);t.transports.forEach((tr,i)=>{const toc=tocFor(t,tr);const cl=isCust(tr)&&tr.client?" / "+tr.client:"";const sy=effectiveSyncs(t,tr).map(s=>`${s.system}${cl}${s.date?" ("+s.date+")":""}${s.via?" via ToC":""}`).join(", ");L.push(`| ${i+1} | ${mdCell(tr.number)}${tr.desc?" – "+mdCell(tr.desc):""} | ${isCust(tr)?"Customizing":"Workbench"} | ${tr.system}${cl} | ${sy||"—"} | ${trTargets(t,tr).join(" → ")||"—"}${trComplete(t,tr)?" ✓":""} | ${toc?toc.number:"—"} | ${tr.released?"Yes":"No"} |`);});if(t.tocs&&t.tocs.length){L.push(``,`**Transports of Copies:** `+t.tocs.map(c=>c.number+(c.syncs.filter(s=>s.system).length?" → "+c.syncs.filter(s=>s.system).map(s=>s.system).join(", "):"")).join(" · "));}}else L.push("_(none logged)_");
   L.push(``,`### 5. Decisions & Clarifications (from meetings)`);
   if(calls.length)calls.forEach(c=>{L.push(`**${c.date} — ${c.title}** ${c.team?"["+c.team+"] ":""}${c.attendees?"("+c.attendees+")":""}`,``,c.body||"",``);});else L.push("_(no linked meetings)_");
   L.push(``,`### 6. Working Notes & Change History`,t.notes||"_(none)_");
   if(t.comments&&t.comments.length){L.push(``,`**Comments:**`);t.comments.forEach(c=>L.push(`- _${fmtTs(c.ts)}_ — ${c.text.replace(/\n/g," ")}`));}
-  if(t.reference&&t.reference.length){L.push(``,`### 7. Reference / Endpoints`,`| Label | Value |`,`|---|---|`);t.reference.forEach(r=>L.push(`| ${r.label} | ${r.secret?"(secret — held in app)":(r.value||"").replace(/\n/g," ")} |`));}
+  if(t.reference&&t.reference.length){L.push(``,`### 7. Reference / Endpoints`,`| Label | Value |`,`|---|---|`);t.reference.forEach(r=>L.push(`| ${mdCell(r.label)} | ${r.secret?"(secret — held in app)":mdCell(r.value)} |`));}
   return L.join("\n");
 }
 function openTechSpec(t){
@@ -3919,9 +3956,9 @@ function openLinkMeetingModal(t){
 function openTaskModal(existing){
   const t=existing||{};const root=document.getElementById("modalRoot");
   root.innerHTML=`<div class="modal-bg"><div class="modal" style="width:680px"><h2>${existing?"Edit demand":"New demand / task"}</h2>
-    <div class="mg"><div class="mg-h">What</div><div class="grid2"><div class="field"><label>Demand ID</label><input id="m-demand" class="mono" value="${esc(t.demandId)||""}" placeholder="DMND-12345"></div><div class="field"><label>Type</label><select id="m-type">${TASK_TYPES.map(x=>`<option ${x===t.type?"selected":""}>${x}</option>`).join("")}</select></div></div><div class="field"><label>Title</label><input id="m-title" value="${esc(t.title)||""}" placeholder="Short description of the requirement"></div><div class="field"><label>Description</label><textarea id="m-desc">${esc(t.description)||""}</textarea></div></div>
+    <div class="mg"><div class="mg-h">What</div><div class="grid2"><div class="field"><label>Demand ID</label><input id="m-demand" class="mono" value="${esc(t.demandId)||""}" placeholder="DMND-12345"></div><div class="field"><label>Type</label><select id="m-type">${(t.type&&!TASK_TYPES.includes(t.type)?[t.type,...TASK_TYPES]:TASK_TYPES).map(x=>`<option ${x===t.type?"selected":""}>${esc(x)}</option>`).join("")}</select></div></div><div class="field"><label>Title</label><input id="m-title" value="${esc(t.title)||""}" placeholder="Short description of the requirement"></div><div class="field"><label>Description</label><textarea id="m-desc">${esc(t.description)||""}</textarea></div></div>
     <div class="mg"><div class="mg-h">Where</div><div class="grid2"><div class="field"><label>Source system</label><select id="m-sys">${systemOptions(existing?t.system:(t.system||state.settings.defaultSystem))}</select></div><div class="field"><label>Client / mandant</label><select id="m-client">${clientOptions(existing?t.system:(t.system||state.settings.defaultSystem),t.client)}</select></div></div><div class="grid2"><div class="field"><label>◆ Epic</label><select id="m-epic"><option value="">— none —</option>${state.epics.slice().sort((a,b)=>epicLabel(a).localeCompare(epicLabel(b))).map(x=>`<option value="${x.id}" ${(t.epicId||(!existing&&view==="epics"?activeEpicId:""))===x.id?"selected":""}>${esc(epicLabel(x))}</option>`).join("")}</select></div><div class="field"><label>Wave / phase within the epic</label><input id="m-wave" list="dl-wave" value="${esc(t.wave)||""}" placeholder="e.g. Wave 2, Sync to backends"><datalist id="dl-wave">${distinctVals("wave").map(v=>`<option value="${esc(v)}">`).join("")}</datalist></div></div></div>
-    <div class="mg"><div class="mg-h">When</div><div class="grid3"><div class="field"><label>Status</label><select id="m-status">${Object.entries(STATUS).map(([k,v])=>`<option value="${k}" ${k===t.status?"selected":""}>${v.label}</option>`).join("")}</select></div><div class="field"><label>Received date</label><input type="date" id="m-rec" value="${t.receivedDate||todayStr()}"></div><div class="field"><label>Due date</label><input type="date" id="m-due" value="${t.dueDate||""}"></div></div></div>
+    <div class="mg"><div class="mg-h">When</div><div class="grid3"><div class="field"><label>Status</label><select id="m-status">${Object.entries(STATUS).map(([k,v])=>`<option value="${k}" ${k===t.status?"selected":""}>${v.label}</option>`).join("")}</select></div><div class="field"><label>Received date</label><input type="date" id="m-rec" value="${existing?t.receivedDate||"":todayStr()}"></div><div class="field"><label>Due date</label><input type="date" id="m-due" value="${t.dueDate||""}"></div></div></div>
     <div class="mg"><div class="mg-h">Who</div><div class="grid3"><div class="field"><label>Requestor / who asked</label><input id="m-req" list="dl-req" value="${esc(t.requestor)||""}" placeholder="Name / team"><datalist id="dl-req">${distinctVals("requestor").map(v=>`<option value="${esc(v)}">`).join("")}</datalist></div><div class="field"><label>⏳ Waiting on (blocked by)</label><input id="m-wait" list="dl-wait" value="${esc((t.waiting&&t.waiting.on)||"")}" placeholder="blank = not blocked"><datalist id="dl-wait">${WAIT_OPTIONS.map(x=>`<option value="${x}">`).join("")}</datalist></div><div class="field"><label>Waiting since</label><input type="date" id="m-waitsince" value="${(t.waiting&&t.waiting.since)||""}"></div></div><div class="field"><label>👷 Built by <span class="faint" style="font-weight:400;text-transform:none;letter-spacing:0">— someone in your team; none ticked = you</span></label><div id="m-build"></div></div></div>
     <details class="mg mg-more"${t.project||t.theme?" open":""}><summary class="mg-h">More — project and theme${t.project||t.theme?` <span class="faint">${esc([t.project,t.theme].filter(Boolean).join(" · "))}</span>`:""}</summary><div class="grid2"><div class="field"><label>Project (initiative)</label><input id="m-proj" list="dl-proj" value="${esc(t.project)||""}" placeholder="e.g. Sailpoint integration"><datalist id="dl-proj">${distinctVals("project").map(v=>`<option value="${esc(v)}">`).join("")}</datalist></div><div class="field"><label>Theme (functional area)</label><input id="m-theme" list="dl-theme" value="${esc(t.theme)||""}" placeholder="e.g. Travel, TRem, Payroll"><datalist id="dl-theme">${distinctVals("theme").map(v=>`<option value="${esc(v)}">`).join("")}</datalist></div></div></details>
     <div class="modal-foot"><button id="m-cancel" class="ghost">Cancel</button><button id="m-save" class="primary">${existing?"Save changes":"Create demand"}</button></div></div></div>`;
@@ -3943,7 +3980,7 @@ function openTaskModal(existing){
     /* a delivered or closed demand moving back: save the rest, then ask why, as the status buttons do */
     const back=existing&&needsComeback(existing,data.status)?data.status:null;if(back)data.status=existing.status;
     if(existing){if(existing.status!==data.status)logTimeline(existing,"status",existing.status,data.status);Object.assign(existing,data);setBuilders(existing,bsel);touch(existing);}
-    else{const nt={id:uid(),...data,builders:[...new Set(bsel)],goliveTarget:"",nextAction:{date:"",note:""},notes:"",timeline:[],subtasks:[],objects:[],transports:[],tocs:[],comments:[],reference:[],createdAt:Date.now(),updatedAt:Date.now()};
+    else{const nt={id:uid(),...data,builders:[...new Set(bsel)],goliveTarget:"",nextAction:{date:"",note:""},notes:"",timeline:[],subtasks:[],objects:[],transports:[],tocs:[],comments:[],reference:[],lessons:[],estimate:0,createdAt:Date.now(),updatedAt:Date.now()};
       logTimeline(nt,"status","",data.status);state.tasks.push(nt);activeId=nt.id;markDirty();}
     close();renderApp();if(back)openComeback(existing,back,()=>renderApp(),()=>renderApp());};
 }
@@ -4832,10 +4869,10 @@ function buildEpicBriefMarkdown(e){
   L.push(`## Demands (${r.ts.length} · ${r.done} done)`);
   waves.forEach(w=>{if(waves.length>1||w)L.push(``,`### ${w||"No wave"}${waveTarget(e,w)?` — target ${waveTarget(e,w)}`:""}`);
     L.push(`| Demand | Title | System | Status | Received | Transports |`,`|---|---|---|---|---|---|`);
-    r.ts.filter(t=>(t.wave||"")===w).sort((a,b)=>(a.receivedDate||"").localeCompare(b.receivedDate||"")).forEach(t=>L.push(`| ${t.demandId||"—"} | ${t.title} | ${t.system||"—"}${t.client?" / "+t.client:""} | ${STATUS[t.status].label} | ${t.receivedDate||"—"} | ${t.transports.map(tr=>tr.number||"(TR)").join(", ")||"—"} |`));});
+    r.ts.filter(t=>(t.wave||"")===w).sort((a,b)=>(a.receivedDate||"").localeCompare(b.receivedDate||"")).forEach(t=>L.push(`| ${mdCell(t.demandId)||"—"} | ${mdCell(t.title)} | ${t.system||"—"}${t.client?" / "+t.client:""} | ${STATUS[t.status].label} | ${t.receivedDate||"—"} | ${t.transports.map(tr=>tr.number||"(TR)").join(", ")||"—"} |`));});
   L.push(``);
   if(e.deps.length){L.push(`## Dependencies on other teams`,`| Team | What | Since | Expected | State |`,`|---|---|---|---|---|`);
-    e.deps.forEach(x=>L.push(`| ${x.team} | ${x.what} | ${x.since||"—"} | ${x.expected||"—"} | ${x.done?"delivered "+x.doneDate:(x.lastCheck?"open · last chased "+x.lastCheck:"open")} |`));L.push(``);}
+    e.deps.forEach(x=>L.push(`| ${mdCell(x.team)} | ${mdCell(x.what)} | ${x.since||"—"} | ${x.expected||"—"} | ${x.done?"delivered "+x.doneDate:(x.lastCheck?"open · last chased "+x.lastCheck:"open")} |`));L.push(``);}
   L.push(`## Go-live readiness`,!r.trs.length?"No transports recorded.":!r.pending.length?"✓ Every transport has reached its go-live target.":r.pending.map(x=>`- ${demandLabel(x.t)} — ${x.g.missing.length} TR(s) not yet in ${x.g.target}`).join("\n"),``);
   if(e.subtasks.length){L.push(`## Epic subtasks`);subs(e.subtasks,0);L.push(``);}
   L.push(`## Story`);
@@ -4978,7 +5015,7 @@ function renderPlayKind(body,p){
         ${p.lastDone?`<span class="faint" style="font-size:11px">last done ${fmtTs(p.lastDone)}</span>`:""}
       </div>
       <p class="faint" style="font-size:12px">Appears on the Today dashboard from 14 days before it's due.</p>`;
-    body.querySelector("#rc-due").onchange=e=>{p.due=e.target.value;touch(p);renderApp();};
+    body.querySelector("#rc-due").onchange=e=>{p.due=e.target.value;p.dueDay=+p.due.slice(8,10)||0;touch(p);renderApp();};
     body.querySelector("#rc-rec").onchange=e=>{p.recur=e.target.value;touch(p);};
     body.querySelector("#rc-done").onclick=()=>{advanceRecurring(p);touch(p);renderApp();toast(p.due?"Done ✓ — next due "+p.due:"Done ✓");};
     return;
@@ -5056,12 +5093,17 @@ async function ensureImgDir(interactive){
     if(p==="granted"){imagesDir=imgDirSaved;return imagesDir;}
   }catch(e){}}
   if(interactive&&window.showDirectoryPicker){
-    try{imagesDir=await showDirectoryPicker({mode:"readwrite"});imgDirSaved=imagesDir;
-      if(useIdb)idbSet("imgdir",imagesDir).catch(()=>{});
-      toast("Images folder connected");return imagesDir;
-    }catch(e){if(e.name!=="AbortError")toast("Couldn't open folder: "+e.message,true);}
+    return pickImgDir();
   }
   return null;
+}
+/* the folder you had stays until another one is really chosen */
+async function pickImgDir(){
+  try{const h=await window.showDirectoryPicker({mode:"readwrite"});
+    Object.values(imgUrlCache).forEach(u=>URL.revokeObjectURL(u));imgUrlCache={};
+    imagesDir=imgDirSaved=h;if(useIdb)idbSet("imgdir",h).catch(()=>{});
+    toast("Images folder connected");return h;
+  }catch(e){if(e.name!=="AbortError")toast("Couldn't open folder: "+e.message,true);return null;}
 }
 async function forgetImgDir(){imagesDir=null;imgDirSaved=null;if(useIdb)await idbDel("imgdir");Object.values(imgUrlCache).forEach(u=>URL.revokeObjectURL(u));imgUrlCache={};}
 function imagesFor(kind,id){return state.images.filter(im=>im.links.some(l=>l.kind===kind&&l.id===id));}
@@ -5097,12 +5139,16 @@ function pasteTarget(){
   if(view==="playbook"&&activePlay())return{kind:"playbook",id:activePlay().id};
   return null;
 }
+/* Excel (and Word) copy a picture of the cells along with their text. In a field you want the text — it used to
+   be swallowed and saved as a screenshot. */
+function pasteIsText(el,items){return !!el&&(el.tagName==="TEXTAREA"||el.tagName==="INPUT"||el.isContentEditable)&&items.some(x=>x.type==="text/plain");}
 document.addEventListener("paste",async e=>{
   if(screenLocked||pendingEncrypted)return;
   const items=[...(e.clipboardData&&e.clipboardData.items||[])];
   const it=items.find(x=>x.type&&x.type.startsWith("image/"));
-  if(!it)return;
+  if(!it||pasteIsText(document.activeElement,items))return;
   e.preventDefault();
+  if(document.querySelector("#modalRoot .modal-bg")){toast("Close this dialog first, then paste the image where it belongs",true);return;}
   const tgt=pasteTarget();
   if(!tgt){toast("Open a demand, meeting or journal entry, then paste to attach the image",true);return;}
   const blob=it.getAsFile();if(!blob)return;
@@ -5170,7 +5216,7 @@ async function openImgFolderPicker(kind,id,cb){
     ${files.length?`<div class="picklist">${files.map(f=>{
       const rec=state.images.find(x=>x.file===f);
       const linked=rec&&rec.links.some(l=>l.kind===kind&&l.id===id);
-      return `<label class="pickrow"><input type="checkbox" data-f="${esc(f)}" ${linked?"checked":""} style="width:auto"><div><div class="mono" style="font-size:12px">${esc(f)}</div><div class="faint" style="font-size:11px">${rec?(rec.label||"registered")+(rec.expiry?" · exp "+rec.expiry:""):"not registered yet"}</div></div></label>`;}).join("")}</div>`
+      return `<label class="pickrow"><input type="checkbox" data-f="${esc(f)}" ${linked?"checked":""} style="width:auto"><div><div class="mono" style="font-size:12px">${esc(f)}</div><div class="faint" style="font-size:11px">${rec?esc(rec.label||"registered")+(rec.expiry?" · exp "+rec.expiry:""):"not registered yet"}</div></div></label>`;}).join("")}</div>`
     :`<p class="faint">No image files in the folder yet.</p>`}
     <div class="modal-foot"><button id="m-close" class="primary">Done</button></div></div></div>`;
   const close=()=>{root.innerHTML="";cb&&cb();};
@@ -5405,9 +5451,11 @@ function openCloseDay(d){d=d&&d<=todayStr()?d:todayStr();const root=document.get
       made.forEach(e=>{const i=state.efforts.indexOf(e);if(i>=0)state.efforts.splice(i,1);});mt.forEach(([m,h0])=>{m.hours=h0;meetingEffortSync(m);});
       if(today)setViewPref("cd.done","");markDirty();renderApp();efTimerUI();});};
   boxes().forEach(b=>{b.oninput=sync;b.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();log();}};});
-  q("#cdLog").onclick=log;q("#cdCancel").onclick=close;bg.onclick=e=>{if(e.target===bg)close();};
-  q("#cdPrev").onclick=()=>openCloseDay(efAdd(d,-1));q("#cdNext").onclick=()=>openCloseDay(efAdd(d,1));
-  q("#cdOff").onclick=()=>openDaysOff({date:d});
+  /* hours typed but not logged aren't thrown away without asking */
+  const leave=fn=>{if(!boxes().some(b=>b.value.trim())){fn();return;}askOk("The hours you typed here haven't been logged.",{title:"Leave without logging?",ok:"Leave",danger:true}).then(y=>{if(y)fn();});};
+  q("#cdLog").onclick=log;q("#cdCancel").onclick=close;bg.onclick=e=>{if(e.target===bg)leave(close);};
+  q("#cdPrev").onclick=()=>leave(()=>openCloseDay(efAdd(d,-1)));q("#cdNext").onclick=()=>leave(()=>openCloseDay(efAdd(d,1)));
+  q("#cdOff").onclick=()=>leave(()=>openDaysOff({date:d}));
   sync();setTimeout(()=>{const b=boxes()[0];if(b)b.focus();},40);}
 /* ===================== TRANSPORTS AND TICKETS =====================
    The transport board: every transport still on its way, across all demands — where it is,
@@ -5571,8 +5619,10 @@ const isDate=s=>/^\d{4}-\d{2}-\d{2}$/.test(String(s||"").trim());
 
 /* a delete you can take back: everything as it was is kept while the toast shows */
 const NAV_KEYS=()=>({view,activeId,activeTab,activeEpicId,activeMeetingId,activeJournalId,activeDebugId,activePlayId,activeJobId});
-function deleteWithUndo(msg,fn){const snap=JSON.stringify(state),nav=NAV_KEYS();fn();markDirty();renderApp();
-  efToastUndo(msg,()=>{state=JSON.parse(snap);({view,activeId,activeTab,activeEpicId,activeMeetingId,activeJournalId,activeDebugId,activePlayId,activeJobId}=nav);markDirty();renderApp();toast("Brought back");});}
+function deleteWithUndo(msg,fn){const snap=JSON.stringify(state),nav=NAV_KEYS();fn();markDirty();renderApp();const seq=editSeq;
+  efToastUndo(msg,async()=>{
+    if(editSeq!==seq&&!await askOk("You've changed something since. Bringing this back also takes that change back.",{title:"Undo both?",ok:"Undo both"}))return;
+    state=JSON.parse(snap);({view,activeId,activeTab,activeEpicId,activeMeetingId,activeJournalId,activeDebugId,activePlayId,activeJobId}=nav);markDirty();renderApp();toast("Brought back");});}
 
 /* ---------- keys ---------- */
 const GO_KEYS={t:["today","Today"],d:["demands","Demands"],r:["transports","Transports"],k:["jobs","Tasks"],e:["epics","Epics"],m:["meetings","Meetings"],j:["journal","Journal"],
@@ -5853,7 +5903,8 @@ function rcDemand(t){const L=[],ep=epicById(t.epicId),hrs=efSum(efFor(t.id));
   const tl=(t.timeline||[]).slice().sort((a,b)=>a.ts-b.ts);if(tl.length)L.push("## History","",...tl.map(e=>`- ${isoTs(e.ts)} ${e.type==="status"?"→ "+(STATUS[e.to]||{label:e.to}).label:e.note||""}`),"");
   return L.join("\n");}
 /* every file of the copy as {path: text}; secrets (vault, secret references) are left out */
-function rcFiles(){const F={},put=(p,t)=>{F[p]=t;},years=new Set();
+/* two things with the same name in the same year each get a file ("… (2).md") — Windows ignores case */
+function rcFiles(){const F={},used=new Set(),put=(p,t)=>{let k=p;for(let n=2;used.has(k.toLowerCase());n++)k=p.replace(/\.md$/,` (${n}).md`);used.add(k.toLowerCase());F[k]=t;},years=new Set();
   state.tasks.forEach(t=>{const y=rcYear(t.receivedDate||isoTs(t.createdAt));years.add(y);put(`${y}/Demands/${rcName((t.demandId?t.demandId+" ":"")+t.title)}.md`,rcDemand(t));});
   const jm=new Map();state.journal.forEach(j=>{const k=j.date.slice(0,7);if(!jm.has(k))jm.set(k,[]);jm.get(k).push(j);});
   jm.forEach((js,k)=>{years.add(k.slice(0,4));put(`${k.slice(0,4)}/Journal/${k}.md`,[`# Journal — ${k}`,"",...js.sort((a,b)=>a.date.localeCompare(b.date)).flatMap(j=>[`## ${j.date}${j.title?" — "+j.title:""}`,"",j.body||"",""])].join("\n"));});
@@ -5869,7 +5920,7 @@ function rcFiles(){const F={},put=(p,t)=>{F[p]=t;},years=new Set();
     if(wins.length||les.length)put(`${y}/Wins and lessons.md`,[`# Wins and lessons — ${y}`,"",...wins.map(w=>`- ${w.date} ${WIN_KINDS[w.kind].l}: ${w.text}`),"",...les.map(({t,l})=>`- ${l.date} lesson on ${demandLabel(t)}: ${l.text}`)].join("\n"));});
   state.epics.forEach(e=>put(`Epics/${rcName((e.code?e.code+" ":"")+e.name)}.md`,[`# ${epicLabel(e)}`,"",e.description||"","","## Story","",...e.log.slice().sort((a,b)=>(a.date||"").localeCompare(b.date||"")).map(x=>`- ${x.date} ${EPIC_LOG[x.kind].label}: ${x.text}`)].join("\n")));
   state.playbook.forEach(p=>put(`Playbook/${rcName(p.title)}.md`,[`# ${p.title}`,"",p.body||"",...(p.steps||[]).map((s,i)=>`${i+1}. ${s.text}`),...(p.people||[]).map(x=>`- ${x.name} — ${x.role} ${x.contact}`)].join("\n")));
-  (state.sheets||[]).forEach(sh=>put(`${rcYear(sh.added)}/Excel rows/${rcName(sh.name)}.md`,[`# ${sh.name}`,"",...(sh.headers.length?["| "+sh.headers.join(" | ")+" |","|"+sh.headers.map(()=>"---").join("|")+"|"]:[]),...sh.rows.map(r=>"| "+r.map(c=>c.replace(/\|/g,"/").replace(/\n/g," ")).join(" | ")+" |")].join("\n")));
+  (state.sheets||[]).forEach(sh=>put(`${rcYear(sh.added)}/Excel rows/${rcName(sh.name)}.md`,[`# ${sh.name}`,"",...(sh.headers.length?["| "+sh.headers.map(h=>mdCell(h)).join(" | ")+" |","|"+sh.headers.map(()=>"---").join("|")+"|"]:[]),...sh.rows.map(r=>"| "+r.map(c=>c.replace(/\|/g,"/").replace(/\n/g," ")).join(" | ")+" |")].join("\n")));
   const ys=[...years].sort().reverse();
   put("README.md",[`# Demand Desk — a readable copy`,"",`Written ${todayStr()} from the data file. Plain Markdown: open any file in Notepad. Passwords and secret reference entries are left out.`,"",
     ...ys.map(y=>`- **${y}** — ${Object.keys(F).filter(p=>p.startsWith(y+"/Demands/")).length} demands, ${Object.keys(F).filter(p=>p.startsWith(y+"/Meetings/")).length} meetings, ${Object.keys(F).filter(p=>p.startsWith(y+"/Tasks/")).length} tasks`),"","- **Epics**, **Playbook** — not by year"].join("\n"));
@@ -6115,7 +6166,7 @@ function osObjects(txt){const types=objTypes(),low=x=>String(x).toLowerCase();
     return{id:uid(),name,type,action:action||"Modified",desc:rest.join(" — "),ackClash:[]};}).filter(o=>o.name);}
 /* transports, one a line: the number, its text, and where it reached after an arrow — H03K900123 Payroll fix → H02 H01 */
 function osTransports(txt,origin){return String(txt||"").split(/\n/).map(l=>l.trim()).filter(Boolean).map(l=>{const [head,tail]=l.split(/\s*(?:→|->)\s*/);
-    const toks=String(head||"").split(/\s+/),i=toks.findIndex(x=>/^[A-Z0-9]{3}K\d{5,7}$/i.test(x)),number=i>=0?toks[i].toUpperCase():"";if(i>=0)toks.splice(i,1);
+    const toks=String(head||"").split(/\s+/),i=toks.findIndex(x=>/^[A-Z0-9]{3}K\d[A-Z0-9]{4,6}$/i.test(x)),number=i>=0?toks[i].toUpperCase():"";if(i>=0)toks.splice(i,1);
     const reached=String(tail||"").split(/[\s,]+/).map(x=>x.trim().toUpperCase()).filter(x=>/^[A-Z][A-Z0-9]\d$/.test(x));
     return{id:uid(),number,desc:toks.join(" ").replace(/^[:\-–—|\s]+/,""),system:number?number.slice(0,3):(origin||""),released:true,kind:"workbench",client:"",
       syncs:reached.map(s=>({system:s,date:""})),tocId:"",toc:"",objectIds:[],dest:[],notes:"",addedOn:todayStr(),releasedOn:""};}).filter(t=>t.number||t.desc);}
@@ -6131,7 +6182,7 @@ function osDemand(d){const objects=osObjects(d.objects),transports=osTransports(
     timeline:[{id:uid(),ts:osTs(rec,"09"),type:"status",from:"",to:"progress",note:""},{id:uid(),ts:osTs(del,"16"),type:"status",from:"progress",to:"delivered",note:""},
       {id:uid(),ts:osTs(del,"17"),type:"status",from:"delivered",to:"closed",note:""},{id:uid(),ts:Date.now(),type:"note",from:"",to:"",note:"Back-filled from my notes — a spec for an old demand"}],
     subtasks:String(d.steps||"").split(/\n/).map(l=>l.replace(/^[-*•\d.)\s]+/,"").trim()).filter(Boolean).map(s=>({id:uid(),title:s,done:true,receivedDate:rec,dueDate:"",collapsed:false,comments:[],children:[]})),
-    objects,transports,tocs:[],comments:[],reference:osLinks(d.links),estimate:0,lessons:[],createdAt:Date.now(),updatedAt:Date.now()};
+    objects,transports,tocs:[],comments:[],reference:osLinks(d.links),estimate:0,lessons:[],createdAt:osTs(rec,"09"),updatedAt:Date.now()};
   return t;}
 /* what your own notes say about the objects you typed */
 function osNotesHint(d){const names=osObjects(d.objects).map(o=>o.name).filter(n=>n.length>=4).slice(0,8);if(!names.length)return "";
@@ -6309,6 +6360,7 @@ function openRunSheet(tasks,label,defTarget){
     const mk=root.querySelector("#rs-mark");if(mk)mk.onclick=async()=>{
       const v=await askText(`Basis imported all ${d.todo.length} item(s) into ${target}?`,{label:"Date of the import",type:"date",value:todayStr(),ok:"Record"});if(v===null)return;
       const dt=v.trim();if(!/^\d{4}-\d{2}-\d{2}$/.test(dt)){toast("Use the YYYY-MM-DD format",true);return;}
+      if(dt>todayStr()){toast("That day hasn't happened yet",true);return;}
       const touched=new Set();d.todo.forEach(r=>{(r.toc||r.tr).syncs.push({system:target,date:dt});if(!r.toc)syncReleases(r.tr,target,dt);touched.add(r.t);});
       touched.forEach(t=>touch(t));draw();toast(`Recorded ${d.todo.length} import(s) into ${target} on ${dt}`);};
   };
@@ -6493,7 +6545,7 @@ function openMenu(){
   root.querySelector("#mn-enc").onclick=()=>{close();openEncryptionDialog();};
   root.querySelector("#mn-autosave").onchange=e=>{state.settings.autosave=e.target.checked;markDirty();};
   root.querySelector("#mn-notes").onclick=()=>{close();openSearch("");};
-  root.querySelector("#mn-imgdir").onclick=async()=>{imagesDir=null;imgDirSaved=null;if(await ensureImgDir(true)){close();openMenu();}};
+  root.querySelector("#mn-imgdir").onclick=async()=>{if(await(imagesDir&&window.showDirectoryPicker?pickImgDir():ensureImgDir(true))){close();openMenu();}};
   const mif=root.querySelector("#mn-imgforget");if(mif)mif.onclick=async()=>{await forgetImgDir();toast("Images folder forgotten (files untouched)");close();openMenu();};
   {const cv=root.querySelector("#mn-dayk"),lo=4,hi=12,get=()=>(Math.min(hi,Math.max(lo,state.settings.dayHours))-lo)/(hi-lo);let tmr=0;
    DK.scope(cv,(c,w,h)=>{const C=efC(cv);V2.dotKnob(c,C,w/2,h/2+4,34,get(),C["pen-2"],{value:efFh(state.settings.dayHours),name:"hours"});});
@@ -6510,7 +6562,7 @@ function openMenu(){
   root.querySelector("#mn-export").onclick=exportDownload;
   root.querySelector("#mn-import").onclick=()=>{close();importViaInput();};
   root.querySelector("#mn-snaps").onclick=()=>{close();openSnapshots();};
-  root.querySelector("#mn-restore").onclick=async()=>{const r=await loadBackup();if(r==="encrypted"){close();await unlockStartup();if(!pendingEncrypted){dirty=true;renderSaveState();}}else if(r){resetActive();dirty=true;close();renderApp();toast("Restored from local backup — Ctrl+S to write it to your file");}else toast("No local backup found",true);};
+  root.querySelector("#mn-restore").onclick=async()=>{const r=await loadBackup();if(r==="encrypted"){close();await unlockStartup();if(!pendingEncrypted)markUnsaved();}else if(r){resetActive();markUnsaved();close();renderApp();toast("Restored from local backup — Ctrl+S to write it to your file");}else toast("No local backup found",true);};
   const mf=root.querySelector("#mn-forget");if(mf)mf.onclick=async()=>{await forgetHandle();toast("Forgot the remembered file");close();};
   root.querySelectorAll(".tpc").forEach(b=>b.onclick=()=>{setTheme(b.dataset.t);root.querySelectorAll(".tpc").forEach(x=>x.classList.toggle("primary",x===b));});
   root.querySelectorAll(".mpc").forEach(b=>b.onclick=()=>{try{localStorage.setItem(MOTION_KEY,b.dataset.m);}catch(e){}applyMotion();renderApp();root.querySelectorAll(".mpc").forEach(x=>x.classList.toggle("primary",x===b));});
@@ -6530,7 +6582,7 @@ async function openSnapshots(){
   root.querySelector(".modal-bg").onclick=e=>{if(e.target===root.querySelector(".modal-bg"))close();};
   root.querySelectorAll(".pickrow[data-i]").forEach(el=>el.onclick=async()=>{const s=arr[+el.dataset.i];
     if(!await askOk("Changes not yet in your file are replaced.",{title:"Restore the snapshot from "+s.date+"?",ok:"Restore"}))return;
-    try{if(await loadFromText(s.data,"snapshot "+s.date)){resetActive();dirty=true;close();renderApp();toast("Restored snapshot "+s.date+" — Ctrl+S to write it to your file");}}
+    try{if(await loadFromText(s.data,"snapshot "+s.date)){resetActive();markUnsaved();close();renderApp();toast("Restored snapshot "+s.date+" — Ctrl+S to write it to your file");}}
     catch(e){toast("Snapshot is unreadable: "+e.message,true);}});
 }
 
@@ -7545,7 +7597,7 @@ function efGuessAct(key,date){if(String(key).startsWith("b:"))return (EF_BUCKETS
 const efActList=k=>String(k).startsWith("j:")?EF_ORD:String(k).startsWith("b:")?EF_ORD.slice(6):String(k).startsWith("e:")?["Meetings & admin",...EF_DEMAND_ACTS]:EF_DEMAND_ACTS;
 function efTaskOptions(sel){const o=t=>`<option value="${t.id}" ${t.id===sel?"selected":""}>${esc(t.demandId?t.demandId+" — "+t.title:t.title)}</option>`;
   const live=state.tasks.filter(t=>t.status!=="closed"),old=state.tasks.filter(t=>t.status==="closed");
-  return `${live.length?`<optgroup label="Demands">${live.map(o).join("")}</optgroup>`:""}${(()=>{const eps=state.epics.filter(e=>e.status!=="closed"||"e:"+e.id===sel);return eps.length?`<optgroup label="Epics — epic-level work (calls, planning)">${eps.map(e=>`<option value="e:${e.id}" ${"e:"+e.id===sel?"selected":""}>◆ ${esc(e.code?e.code+" — "+e.name:e.name)}</option>`).join("")}</optgroup>`:"";})()}${(()=>{const js=state.jobs.filter(j=>jobOpen(j)||"j:"+j.id===sel);return js.length?`<optgroup label="Tasks — not demands">${js.map(j=>`<option value="j:${j.id}" ${"j:"+j.id===sel?"selected":""}>☐ ${esc(j.title)}</option>`).join("")}</optgroup>`:"";})()}<optgroup label="Not a demand">${Object.entries(EF_BUCKETS).map(([k,v])=>`<option value="b:${k}" ${"b:"+k===sel?"selected":""}>${v.l}</option>`).join("")}</optgroup>${old.length?`<optgroup label="Closed demands">${old.map(o).join("")}</optgroup>`:""}`;}
+  return `${sel&&!efKeyValid(sel)?`<option value="${esc(sel)}" selected>${esc(efName(sel))}</option>`:""}${live.length?`<optgroup label="Demands">${live.map(o).join("")}</optgroup>`:""}${(()=>{const eps=state.epics.filter(e=>e.status!=="closed"||"e:"+e.id===sel);return eps.length?`<optgroup label="Epics — epic-level work (calls, planning)">${eps.map(e=>`<option value="e:${e.id}" ${"e:"+e.id===sel?"selected":""}>◆ ${esc(e.code?e.code+" — "+e.name:e.name)}</option>`).join("")}</optgroup>`:"";})()}${(()=>{const js=state.jobs.filter(j=>jobOpen(j)||"j:"+j.id===sel);return js.length?`<optgroup label="Tasks — not demands">${js.map(j=>`<option value="j:${j.id}" ${"j:"+j.id===sel?"selected":""}>☐ ${esc(j.title)}</option>`).join("")}</optgroup>`:"";})()}<optgroup label="Not a demand">${Object.entries(EF_BUCKETS).map(([k,v])=>`<option value="b:${k}" ${"b:"+k===sel?"selected":""}>${v.l}</option>`).join("")}</optgroup>${old.length?`<optgroup label="Closed demands">${old.map(o).join("")}</optgroup>`:""}`;}
 function efLastKey(){const k=viewPref("ef.last","");if(efKeyValid(k))return k;const t=state.tasks.find(x=>["open","progress","bug"].includes(x.status));return t?t.id:"b:mtg";}
 function efMountComposer(host,o,done){
   const st={key:o.key,date:o.date||todayStr(),hs:o.hours!=null?String(o.hours):"",act:o.act||efGuessAct(o.key,o.date||todayStr()),note:o.note||"",sub:o.sub||""};
@@ -7601,11 +7653,11 @@ function efMountComposer(host,o,done){
   draw();}
 let efFlashId=null;
 function openLogTime(o={}){const root=document.getElementById("modalRoot");
-  let key=o.key;if(!efKeyValid(key))key=view==="demands"&&activeTask()?activeId:view==="epics"&&activeEpic()?"e:"+activeEpicId:view==="jobs"&&activeJob()?"j:"+activeJobId:efLastKey();
+  let key=o.key;if(!efKeyValid(key)&&!(o.editId&&key))key=view==="demands"&&activeTask()?activeId:view==="epics"&&activeEpic()?"e:"+activeEpicId:view==="jobs"&&activeJob()?"j:"+activeJobId:efLastKey();
   root.innerHTML=`<div class="modal-bg"><div class="modal efx ef-modal"><h2>${o.editId?"✎ Edit time entry":"⏱ Log time"}</h2><div id="efMq"></div></div></div>`;
-  const bg=root.querySelector(".modal-bg"),close=()=>{root.innerHTML="";};
-  bg.onclick=e=>{if(e.target===bg)close();};
-  efMountComposer(root.querySelector("#efMq"),{...o,key,modal:true,onCancel:close},e=>{close();efAfterLog(e,!!o.editId);});
+  const bg=root.querySelector(".modal-bg"),close=()=>{root.innerHTML="";},skip=()=>{close();if(o.onSkip)o.onSkip();};
+  bg.onclick=e=>{if(e.target===bg)skip();};
+  efMountComposer(root.querySelector("#efMq"),{...o,key,modal:true,onCancel:skip},e=>{close();efAfterLog(e,!!o.editId);});
   setTimeout(()=>{const h=root.querySelector('[data-f="hours"]');if(h)h.focus();},40);}
 function efAfterLog(e,edited){setViewPref("ef.last",efKey(e));efFlashId=e.id;
   toast(`${edited?"Updated":"Logged"} ${efFh(e.hours)} h · ${efName(efKey(e))} · ${e.activity}`);renderApp();efTimerUI();
@@ -7619,11 +7671,19 @@ const efEdit=e=>openLogTime({key:efKey(e),date:e.date,hours:e.hours,act:e.activi
 /* ---------- a running timer (kept in this browser, not the data file) ---------- */
 const EF_TIMER_KEY="demanddesk.timer";
 function efTimer(){try{const v=JSON.parse(localStorage.getItem(EF_TIMER_KEY)||"null");return v&&v.key&&v.start?v:null;}catch(e){return null;}}
-function efTimerStart(key){try{localStorage.setItem(EF_TIMER_KEY,JSON.stringify({key,start:Date.now()}));}catch(e){}efTimerUI();toast(`Timer running on ${efName(key)} — click ⏱ in the title bar to stop and log it`);}
-function efTimerStop(){const tm=efTimer();if(!tm)return;try{localStorage.removeItem(EF_TIMER_KEY);}catch(e){}efTimerUI();
+const efTimerSet=v=>{try{if(v)localStorage.setItem(EF_TIMER_KEY,JSON.stringify(v));else localStorage.removeItem(EF_TIMER_KEY);}catch(e){}efTimerUI();};
+/* one timer at a time: starting another stops the first and offers its hours for logging — they used to vanish */
+function efTimerStart(key){const old=efTimer();if(old&&old.key===key){toast(`The timer is already running on ${efName(key)}`);return;}
+  efTimerSet({key,start:Date.now()});
+  toast(old?`Timer now on ${efName(key)} — log the time on ${efName(old.key)} first`:`Timer running on ${efName(key)} — click ⏱ in the title bar to stop and log it`);
+  if(old)efTimerLog(old);}
+function efTimerStop(){const tm=efTimer();if(!tm)return;efTimerSet(null);efTimerLog(tm);}
+function efTimerLog(tm){
   const h=Math.max(.25,Math.round((Date.now()-tm.start)/36e5*4)/4),ok=efKeyValid(tm.key);
   if(h>12)toast(`The timer ran for ${efFh(h)} h — put in the hours you actually worked`,true);
-  openLogTime({key:ok?tm.key:undefined,hours:h>12?"":h,date:isoTs(tm.start)});}
+  openLogTime({key:ok?tm.key:undefined,hours:h>12?"":h,date:isoTs(tm.start),
+    /* closed without logging: the time isn't gone until the toast is */
+    onSkip:()=>efToastUndo(`${efFh(h)} h on ${efName(tm.key)} not logged`,()=>{if(efTimer())efTimerLog(tm);else efTimerSet(tm);})});}
 function efTimerUI(){const tm=efTimer(),b=document.getElementById("btnLog"),sb=document.getElementById("sbEffort");
   if(b){let txt="⏱ Log time";if(tm){const s=Math.max(0,Math.floor((Date.now()-tm.start)/1000));txt=`<span class="ef-rec"></span>${esc(efName(tm.key))} · ${Math.floor(s/3600)}:${p2(Math.floor(s/60)%60)}:${p2(s%60)} ■`;}
     if(b._t!==txt){b._t=txt;b.innerHTML=txt;}b.title=tm?"Timer running — click to stop it and log the hours":"Log time (T)";b.classList.toggle("ef-on",!!tm);}
@@ -8573,7 +8633,7 @@ function renderMonth(){const host=document.getElementById("detail"),t=todayStr()
   const strip=[];for(let y=y1;y>=y0;y--)strip.push(`<div class="mo-yr"><span class="mono">${y}</span>${Array.from({length:12},(_,i)=>{const m=y+"-"+p2(i+1),n=cnt.get(m)||0,fut=m>t.slice(0,7);
     return `<button class="mo-m ${m===ym?"on":""}" data-ym="${m}" ${fut?"disabled":""} title="${monLabel(m)}${n?" · "+n+" thing"+(n===1?"":"s"):""}"><i style="width:${n?Math.round(4+Math.sqrt(n/mx)*12):3}px;height:${n?Math.round(4+Math.sqrt(n/mx)*12):3}px;opacity:${n?1:.35}"></i><span>${efFmt(m+"-01",{month:"short"})}</span></button>`;}).join("")}</div>`);
   const kc=new Map();inM.forEach(e=>kc.set(e.k,(kc.get(e.k)||0)+1));
-  const rec=inM.filter(e=>e.o===0).length,del=inM.filter(e=>e.del).length,hrs=inM.filter(e=>e.k==="effort").reduce((a,e)=>a+e.h2,0);
+  const rec=inM.filter(e=>e.k==="demand"&&e.o===0).length,del=inM.filter(e=>e.k==="demand"&&e.del).length,hrs=inM.filter(e=>e.k==="effort").reduce((a,e)=>a+e.h2,0);
   const days=[...new Set(shown.map(e=>e.d))].sort();
   host.innerHTML=`<div class="efx ef-ws mo">
     <div class="ef-wsh"><div><div class="ef-l1">▦ Browse by month</div><h1>${monLabel(ym)}</h1></div>
@@ -8890,6 +8950,64 @@ async function runSelfTest(){
     ok("Fold: the Transports tab shows only what's left plus the reference, under one folded line",cards.length===2&&cards.includes("st-f3")&&cards.includes("st-f5")&&!!document.querySelector("#trList .trfold-bar")&&!!document.querySelector("#trList .trref .trref-note"),cards.join(","));
     if(realFold===null){try{localStorage.removeItem("demanddesk.trFold");}catch(e){}}else setViewPref("trFold",realFold);
     state.tasks=state.tasks.filter(x=>x.id!=="st-fold");view="today";renderApp();}
+   /* ---- v57: the review ---- */
+   {const T0=todayStr(),box=document.createElement("div");document.body.appendChild(box);let got=null;
+    const open=val=>{got=null;box.innerHTML='<span class="x"></span>';const s=box.firstChild;editInline(s,val,v=>{got=v;});return box.firstElementChild;};
+    let el=open("one\ntwo");ok("Comments: several lines open in a box of several lines",el.tagName==="TEXTAREA"&&el.value==="one\ntwo");
+    el.onblur();ok("Comments: opening and leaving one changes nothing",got===null&&box.firstElementChild.className==="x");
+    el=open("one\ntwo");el.value="one\ntwo\nthree";el.onblur();ok("Comments: an edit keeps its line breaks",got==="one\ntwo\nthree");
+    el=open("half");el.value="half typed";flushEdits();ok("Comments: saving commits one still open",got==="half typed");
+    /* typing a date */
+    let fired=[];box.innerHTML='<input type="date" value="2026-06-20">';const d=box.firstChild;d.onchange=e=>fired.push(e.target.value);
+    const key=k=>d.dispatchEvent(new KeyboardEvent("keydown",{key:k,bubbles:true})),chg=v=>{d.value=v;d.dispatchEvent(new Event("change",{bubbles:true}));};
+    key("0");chg("2026-01-20");key("9");chg("2026-09-20");chg("0002-09-15");ok("Dates: nothing is stored while one is being typed",fired.length===0);
+    chg("2027-09-15");d.dispatchEvent(new FocusEvent("focusout",{bubbles:true}));ok("Dates: leaving the field stores the finished date, once",fired.join()==="2027-09-15",fired.join());
+    fired=[];chg("2026-10-01");ok("Dates: picking from the calendar still counts at once",fired.join()==="2026-10-01");
+    fired=[];key("2");chg("0027-10-01");key("Enter");ok("Dates: a two-digit year means 20xx",fired.join()==="2027-10-01",fired.join());
+    ok("Dates: a half-typed date or an impossible year goes back to what it was",typedDate("","2026-01-01",true)==="2026-01-01"&&typedDate("0202-01-01","2026-01-01",false)==="2026-01-01"&&typedDate("","2026-01-01",false)==="");
+    box.remove();
+    /* paste */
+    const ta=document.createElement("textarea"),dv=document.createElement("div"),xl=[{type:"text/plain"},{type:"image/png"}];
+    ok("Paste: cells from Excel go into the field as text; a snip is still a screenshot",pasteIsText(ta,xl)&&!pasteIsText(ta,[{type:"image/png"}])&&!pasteIsText(dv,xl));
+    /* the readable copy */
+    const mk=(id,x)=>({...JSON.parse(JSON.stringify(state.tasks[0])),id,demandId:"ST-SAME",title:"Same name",description:"body "+x,receivedDate:"2026-02-02"});
+    const keep=state.tasks;state.tasks=[...keep,mk("st-s1","one"),mk("st-s2","two")];
+    {const F=rcFiles(),L=Object.keys(F).filter(p=>/ST-SAME/.test(p));ok("Readable copy: two demands with the same name get a file each",L.length===2&&L.some(p=>F[p].includes("body one"))&&L.some(p=>F[p].includes("body two")),L.join(" · "));}
+    state.tasks=keep;
+    /* Browse by month: tasks aren't demands */
+    {const vk=[view,MON.ym];view="month";MON.ym="2019-03";const jb=normJob({title:"Old task",received:"2019-03-04",status:"done",closedOn:"2019-03-05"});state.jobs.push(jb);renderApp();
+     const tx=document.getElementById("detail").textContent;ok("Month: a task isn't counted as a demand received or delivered",/0\s*demands/.test(tx)&&/0\s*times/.test(tx));
+     state.jobs=state.jobs.filter(x=>x!==jb);[view,MON.ym]=vk;}
+    /* recurring */
+    {const p=normPlay({kind:"recurring",title:"x",due:"2027-01-31",recur:"monthly"});advanceRecurring(p);const a1=p.due;advanceRecurring(p);
+     ok("Recurring: the 31st goes to 28 Feb and back to 31 Mar",a1==="2027-02-28"&&p.due==="2027-03-31",a1+" "+p.due);
+     const q=normPlay({kind:"recurring",title:"x",due:"2026-11-15",recur:"quarterly"});advanceRecurring(q);ok("Recurring: quarterly goes over the year end",q.due==="2027-02-15",q.due);}
+    /* timer */
+    {const was=localStorage.getItem(EF_TIMER_KEY);try{localStorage.setItem(EF_TIMER_KEY,JSON.stringify({key:"b:mtg",start:Date.now()-2*36e5}));
+      efTimerStart(state.tasks[0].id);const h=document.querySelector('#modalRoot [data-f="hours"]');
+      ok("Timer: starting another offers the first one's hours for logging",!!h&&h.value==="2"&&efTimer().key===state.tasks[0].id,h&&h.value);
+      efTimerSet(null);document.querySelector('#modalRoot [data-f="cancel"]').click();document.querySelector("#toast button").click();
+      ok("Timer: closing that without logging can be undone",!!efTimer()&&efTimer().key==="b:mtg");}
+     finally{document.getElementById("modalRoot").innerHTML="";if(was)localStorage.setItem(EF_TIMER_KEY,was);else localStorage.removeItem(EF_TIMER_KEY);efTimerUI();}}
+    /* links leave the team page */
+    {const p=state.playbook[0];view="playbook";playTeam=true;activePlayId=null;renderApp();const on=playTeam;activePlayId=p.id;renderApp();ok("Playbook: a link to an entry leaves the team page",on&&!playTeam);view="today";activePlayId=null;}
+    /* the edit dialog */
+    {const x={...state.tasks[0],receivedDate:"",type:"An old type"};openTaskModal(x);const r=document.getElementById("m-rec").value,ty=document.getElementById("m-type").value;document.getElementById("modalRoot").innerHTML="";
+     openTaskModal(null);const n=document.getElementById("m-rec").value;document.getElementById("modalRoot").innerHTML="";
+     ok("Edit demand: an empty received date and an unlisted type stay as they are",r===""&&ty==="An old type"&&n===T0,`${r} ${ty}`);}
+    ok("Old spec: transport numbers with letters are recognised",osTransports("H03K9A0123 Fix → H02","H03")[0].number==="H03K9A0123");
+    ok("Old spec: the demand isn't counted as new this week",isoTs(osDemand({...OS_BLANK(),title:"x",received:"2023-05-05"}).createdAt)==="2023-05-05");
+    ok("Markdown tables: a | or a line break in a name can't break the row",mdCell("a|b\nc")==="a\\|b c");
+    /* what was worked out from the old data is dropped when other data comes in */
+    {const s0=state,m0=masterPassword,q0=editSeq;await loadFromText(JSON.stringify(s0),"x");const moved=editSeq>q0;state=s0;masterPassword=m0;editSeq++;ok("Opening other data drops what was worked out from the old",moved);}
+    /* fold: ↑ passes what's folded */
+    {const real=viewPref("trFold",null),tr=(n,dd)=>({id:"st-u"+n,number:"STK91000"+n,desc:"",system:"H03",released:true,kind:"workbench",client:"",syncs:dd==null?[]:[{system:"H01",date:efAdd(T0,dd)}],tocId:"",toc:"",objectIds:[],dest:[],notes:"",addedOn:T0,releasedOn:T0});
+     const g={...JSON.parse(JSON.stringify(state.tasks[0])),id:"st-up",goliveTarget:"H01",system:"H03",tocs:[],transports:[tr(1,-3),tr(2,-9),tr(3,-8),tr(4,null)]};
+     setViewPref("trFold","1");state.tasks.push(g);view="demands";activeId="st-up";activeTab="transports";renderApp();
+     document.querySelector('#trList [data-trid="st-u4"] .up').click();
+     ok("Fold: ↑ moves a transport past the folded ones to the next one shown",g.transports.map(x=>x.id).join()==="st-u4,st-u1,st-u2,st-u3",g.transports.map(x=>x.id).join());
+     if(real===null){try{localStorage.removeItem("demanddesk.trFold");}catch(e){}}else setViewPref("trFold",real);
+     state.tasks=state.tasks.filter(x=>x.id!=="st-up");view="today";activeId=null;renderApp();}}
    ok("Encryption warning shows while secrets are unencrypted",!!encWarnHTML()||viewPref("encWarn.until","")>T);}
 
   sec("Screens");
@@ -8976,7 +9094,37 @@ document.addEventListener("input",e=>{const el=e.target;
 },true);
 document.addEventListener("change",e=>{pendingEdit.delete(e.target);},true);
 function commitEdit(el){if(!pendingEdit.delete(el)||!el.isConnected)return;el.dispatchEvent(new Event("change"));}
-function flushEdits(){[...pendingEdit].forEach(commitEdit);}
+function flushEdits(){[...pendingEdit].forEach(commitEdit);[...heldDates].forEach(el=>commitDate(el));if(editInline.cur)editInline.cur();}
+
+/* ---------- typing a date ----------
+   A date field reports a change on every key that makes a valid date: typing 15.09.2027 passes through
+   "15 January", "year 0002", "year 0020"… Many fields redraw the page on a change, so the first key stored a
+   wrong date and the field was gone before the second. While a date is being typed its changes are held back and
+   one is sent when you leave the field or press Enter; picking from the calendar works as before. */
+const heldDates=new Set(),isDateEl=el=>!!el&&el.tagName==="INPUT"&&el.type==="date";
+document.addEventListener("keydown",e=>{const el=e.target;if(!isDateEl(el)||e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.key==="Enter")commitDate(el);
+  else if(!el._typing&&(/^\d$/.test(e.key)||["Backspace","Delete","ArrowUp","ArrowDown"].includes(e.key))){el._typing=true;el._was=el.value;}},true);
+document.addEventListener("change",e=>{const el=e.target;if(!isDateEl(el)||!el._typing)return;e.stopImmediatePropagation();heldDates.add(el);},true);
+/* clicking elsewhere stores it on the way down. If that redraws the page, the button under the mouse is a new
+   one and the browser drops the click — so it is handed to the same button in its new form */
+document.addEventListener("pointerdown",e=>{const hs=[...heldDates].filter(el=>el!==e.target);if(!hs.length)return;
+  const t=e.target.closest("button,a,select,input,textarea,.tcard,.tab")||e.target,was=[t.tagName,t.className,t.textContent].join();
+  hs.forEach(el=>commitDate(el));if(t.isConnected)return;
+  document.addEventListener("pointerup",u=>setTimeout(()=>{const n=document.elementFromPoint(u.clientX,u.clientY),m=n&&(n.closest(t.tagName)||n);
+    if(!m||[m.tagName,m.className,m.textContent].join()!==was)return;if(/^(INPUT|SELECT|TEXTAREA)$/.test(m.tagName))m.focus();else m.click();},0),{once:true,capture:true});},true);
+document.addEventListener("focusout",e=>{if(isDateEl(e.target))commitDate(e.target,e.relatedTarget);},true);
+/* what a typed date means: "27" is 2027; a half-typed one or an impossible year is put back as it was */
+function typedDate(v,was,half){if(half)return was;if(!v)return "";const y=+v.split("-")[0];
+  if(y<100)return (2000+y)+v.slice(v.indexOf("-"));return y>=1900&&y<2200?v:was;}
+function commitDate(el,next){if(!el._typing)return;el._typing=false;const held=heldDates.delete(el),was=el._was,half=!!(el.validity&&el.validity.badInput);
+  if(half&&!was&&!held)return;
+  const v=typedDate(el.value,was,half),back=half||(v===was&&v!==el.value);if(v!==el.value||half)el.value=v;
+  if(back)toast(v?"That wasn't a full date — put back as it was":"That wasn't a full date — left empty",true);
+  if(v===was)return;
+  el.dispatchEvent(new Event("change",{bubbles:true}));
+  /* the page may have been redrawn: carry on in the field you were going to */
+  if(next&&next.id)setTimeout(()=>{if(!next.isConnected){const n=document.getElementById(next.id);if(n)n.focus();}},0);}
 
 /* ---------- one copy at a time ----------
    Two open copies share one backup and one data file, and whichever writes last
@@ -9002,7 +9150,7 @@ try{peerBc=new BroadcastChannel("demanddesk");peerBc.onmessage=ev=>onPeerMsg(ev.
 window.addEventListener("storage",e=>{if(e.key===PRESENCE_KEY&&e.newValue){try{onPeerMsg(JSON.parse(e.newValue));}catch(x){}}});
 announce("hello");
 setInterval(()=>{announce("ping");
-  const cut=Date.now()-40000;let gone=false;peers.forEach((ts,id)=>{if(ts<cut){peers.delete(id);gone=true;}});
+  const cut=Date.now()-150000;   /* a hidden tab may only get to ping once a minute */let gone=false;peers.forEach((ts,id)=>{if(ts<cut){peers.delete(id);gone=true;}});
   if(gone)drawPeerWarn();},15000);
 window.addEventListener("pagehide",()=>announce("bye"));
 
@@ -9114,7 +9262,7 @@ async function boot(){
     let hadFile=false;try{hadFile=useIdb?!!(await idbGet("hadfile")):!!localStorage.getItem(LS_HANDLE_HINT);}catch(e){}
     if(res&&hadFile)toast("Loaded from local backup");
   }
-  await restoreHandle();
+  await restoreHandle();resumeUnsaved();
   await restoreImgDir();
   notesRestore();
 }

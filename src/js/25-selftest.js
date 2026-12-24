@@ -288,6 +288,64 @@ async function runSelfTest(){
     ok("Fold: the Transports tab shows only what's left plus the reference, under one folded line",cards.length===2&&cards.includes("st-f3")&&cards.includes("st-f5")&&!!document.querySelector("#trList .trfold-bar")&&!!document.querySelector("#trList .trref .trref-note"),cards.join(","));
     if(realFold===null){try{localStorage.removeItem("demanddesk.trFold");}catch(e){}}else setViewPref("trFold",realFold);
     state.tasks=state.tasks.filter(x=>x.id!=="st-fold");view="today";renderApp();}
+   /* ---- v57: the review ---- */
+   {const T0=todayStr(),box=document.createElement("div");document.body.appendChild(box);let got=null;
+    const open=val=>{got=null;box.innerHTML='<span class="x"></span>';const s=box.firstChild;editInline(s,val,v=>{got=v;});return box.firstElementChild;};
+    let el=open("one\ntwo");ok("Comments: several lines open in a box of several lines",el.tagName==="TEXTAREA"&&el.value==="one\ntwo");
+    el.onblur();ok("Comments: opening and leaving one changes nothing",got===null&&box.firstElementChild.className==="x");
+    el=open("one\ntwo");el.value="one\ntwo\nthree";el.onblur();ok("Comments: an edit keeps its line breaks",got==="one\ntwo\nthree");
+    el=open("half");el.value="half typed";flushEdits();ok("Comments: saving commits one still open",got==="half typed");
+    /* typing a date */
+    let fired=[];box.innerHTML='<input type="date" value="2026-06-20">';const d=box.firstChild;d.onchange=e=>fired.push(e.target.value);
+    const key=k=>d.dispatchEvent(new KeyboardEvent("keydown",{key:k,bubbles:true})),chg=v=>{d.value=v;d.dispatchEvent(new Event("change",{bubbles:true}));};
+    key("0");chg("2026-01-20");key("9");chg("2026-09-20");chg("0002-09-15");ok("Dates: nothing is stored while one is being typed",fired.length===0);
+    chg("2027-09-15");d.dispatchEvent(new FocusEvent("focusout",{bubbles:true}));ok("Dates: leaving the field stores the finished date, once",fired.join()==="2027-09-15",fired.join());
+    fired=[];chg("2026-10-01");ok("Dates: picking from the calendar still counts at once",fired.join()==="2026-10-01");
+    fired=[];key("2");chg("0027-10-01");key("Enter");ok("Dates: a two-digit year means 20xx",fired.join()==="2027-10-01",fired.join());
+    ok("Dates: a half-typed date or an impossible year goes back to what it was",typedDate("","2026-01-01",true)==="2026-01-01"&&typedDate("0202-01-01","2026-01-01",false)==="2026-01-01"&&typedDate("","2026-01-01",false)==="");
+    box.remove();
+    /* paste */
+    const ta=document.createElement("textarea"),dv=document.createElement("div"),xl=[{type:"text/plain"},{type:"image/png"}];
+    ok("Paste: cells from Excel go into the field as text; a snip is still a screenshot",pasteIsText(ta,xl)&&!pasteIsText(ta,[{type:"image/png"}])&&!pasteIsText(dv,xl));
+    /* the readable copy */
+    const mk=(id,x)=>({...JSON.parse(JSON.stringify(state.tasks[0])),id,demandId:"ST-SAME",title:"Same name",description:"body "+x,receivedDate:"2026-02-02"});
+    const keep=state.tasks;state.tasks=[...keep,mk("st-s1","one"),mk("st-s2","two")];
+    {const F=rcFiles(),L=Object.keys(F).filter(p=>/ST-SAME/.test(p));ok("Readable copy: two demands with the same name get a file each",L.length===2&&L.some(p=>F[p].includes("body one"))&&L.some(p=>F[p].includes("body two")),L.join(" · "));}
+    state.tasks=keep;
+    /* Browse by month: tasks aren't demands */
+    {const vk=[view,MON.ym];view="month";MON.ym="2019-03";const jb=normJob({title:"Old task",received:"2019-03-04",status:"done",closedOn:"2019-03-05"});state.jobs.push(jb);renderApp();
+     const tx=document.getElementById("detail").textContent;ok("Month: a task isn't counted as a demand received or delivered",/0\s*demands/.test(tx)&&/0\s*times/.test(tx));
+     state.jobs=state.jobs.filter(x=>x!==jb);[view,MON.ym]=vk;}
+    /* recurring */
+    {const p=normPlay({kind:"recurring",title:"x",due:"2027-01-31",recur:"monthly"});advanceRecurring(p);const a1=p.due;advanceRecurring(p);
+     ok("Recurring: the 31st goes to 28 Feb and back to 31 Mar",a1==="2027-02-28"&&p.due==="2027-03-31",a1+" "+p.due);
+     const q=normPlay({kind:"recurring",title:"x",due:"2026-11-15",recur:"quarterly"});advanceRecurring(q);ok("Recurring: quarterly goes over the year end",q.due==="2027-02-15",q.due);}
+    /* timer */
+    {const was=localStorage.getItem(EF_TIMER_KEY);try{localStorage.setItem(EF_TIMER_KEY,JSON.stringify({key:"b:mtg",start:Date.now()-2*36e5}));
+      efTimerStart(state.tasks[0].id);const h=document.querySelector('#modalRoot [data-f="hours"]');
+      ok("Timer: starting another offers the first one's hours for logging",!!h&&h.value==="2"&&efTimer().key===state.tasks[0].id,h&&h.value);
+      efTimerSet(null);document.querySelector('#modalRoot [data-f="cancel"]').click();document.querySelector("#toast button").click();
+      ok("Timer: closing that without logging can be undone",!!efTimer()&&efTimer().key==="b:mtg");}
+     finally{document.getElementById("modalRoot").innerHTML="";if(was)localStorage.setItem(EF_TIMER_KEY,was);else localStorage.removeItem(EF_TIMER_KEY);efTimerUI();}}
+    /* links leave the team page */
+    {const p=state.playbook[0];view="playbook";playTeam=true;activePlayId=null;renderApp();const on=playTeam;activePlayId=p.id;renderApp();ok("Playbook: a link to an entry leaves the team page",on&&!playTeam);view="today";activePlayId=null;}
+    /* the edit dialog */
+    {const x={...state.tasks[0],receivedDate:"",type:"An old type"};openTaskModal(x);const r=document.getElementById("m-rec").value,ty=document.getElementById("m-type").value;document.getElementById("modalRoot").innerHTML="";
+     openTaskModal(null);const n=document.getElementById("m-rec").value;document.getElementById("modalRoot").innerHTML="";
+     ok("Edit demand: an empty received date and an unlisted type stay as they are",r===""&&ty==="An old type"&&n===T0,`${r} ${ty}`);}
+    ok("Old spec: transport numbers with letters are recognised",osTransports("H03K9A0123 Fix → H02","H03")[0].number==="H03K9A0123");
+    ok("Old spec: the demand isn't counted as new this week",isoTs(osDemand({...OS_BLANK(),title:"x",received:"2023-05-05"}).createdAt)==="2023-05-05");
+    ok("Markdown tables: a | or a line break in a name can't break the row",mdCell("a|b\nc")==="a\\|b c");
+    /* what was worked out from the old data is dropped when other data comes in */
+    {const s0=state,m0=masterPassword,q0=editSeq;await loadFromText(JSON.stringify(s0),"x");const moved=editSeq>q0;state=s0;masterPassword=m0;editSeq++;ok("Opening other data drops what was worked out from the old",moved);}
+    /* fold: ↑ passes what's folded */
+    {const real=viewPref("trFold",null),tr=(n,dd)=>({id:"st-u"+n,number:"STK91000"+n,desc:"",system:"H03",released:true,kind:"workbench",client:"",syncs:dd==null?[]:[{system:"H01",date:efAdd(T0,dd)}],tocId:"",toc:"",objectIds:[],dest:[],notes:"",addedOn:T0,releasedOn:T0});
+     const g={...JSON.parse(JSON.stringify(state.tasks[0])),id:"st-up",goliveTarget:"H01",system:"H03",tocs:[],transports:[tr(1,-3),tr(2,-9),tr(3,-8),tr(4,null)]};
+     setViewPref("trFold","1");state.tasks.push(g);view="demands";activeId="st-up";activeTab="transports";renderApp();
+     document.querySelector('#trList [data-trid="st-u4"] .up').click();
+     ok("Fold: ↑ moves a transport past the folded ones to the next one shown",g.transports.map(x=>x.id).join()==="st-u4,st-u1,st-u2,st-u3",g.transports.map(x=>x.id).join());
+     if(real===null){try{localStorage.removeItem("demanddesk.trFold");}catch(e){}}else setViewPref("trFold",real);
+     state.tasks=state.tasks.filter(x=>x.id!=="st-up");view="today";activeId=null;renderApp();}}
    ok("Encryption warning shows while secrets are unencrypted",!!encWarnHTML()||viewPref("encWarn.until","")>T);}
 
   sec("Screens");

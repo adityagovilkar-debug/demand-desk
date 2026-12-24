@@ -25,8 +25,10 @@ const isDate=s=>/^\d{4}-\d{2}-\d{2}$/.test(String(s||"").trim());
 
 /* a delete you can take back: everything as it was is kept while the toast shows */
 const NAV_KEYS=()=>({view,activeId,activeTab,activeEpicId,activeMeetingId,activeJournalId,activeDebugId,activePlayId,activeJobId});
-function deleteWithUndo(msg,fn){const snap=JSON.stringify(state),nav=NAV_KEYS();fn();markDirty();renderApp();
-  efToastUndo(msg,()=>{state=JSON.parse(snap);({view,activeId,activeTab,activeEpicId,activeMeetingId,activeJournalId,activeDebugId,activePlayId,activeJobId}=nav);markDirty();renderApp();toast("Brought back");});}
+function deleteWithUndo(msg,fn){const snap=JSON.stringify(state),nav=NAV_KEYS();fn();markDirty();renderApp();const seq=editSeq;
+  efToastUndo(msg,async()=>{
+    if(editSeq!==seq&&!await askOk("You've changed something since. Bringing this back also takes that change back.",{title:"Undo both?",ok:"Undo both"}))return;
+    state=JSON.parse(snap);({view,activeId,activeTab,activeEpicId,activeMeetingId,activeJournalId,activeDebugId,activePlayId,activeJobId}=nav);markDirty();renderApp();toast("Brought back");});}
 
 /* ---------- keys ---------- */
 const GO_KEYS={t:["today","Today"],d:["demands","Demands"],r:["transports","Transports"],k:["jobs","Tasks"],e:["epics","Epics"],m:["meetings","Meetings"],j:["journal","Journal"],
